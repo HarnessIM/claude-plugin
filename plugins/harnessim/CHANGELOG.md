@@ -6,14 +6,16 @@ equal) and adds an entry here, newest first. Claude Code only updates an
 installed plugin when that version changes. `bun scripts/plugin-version.ts`
 at the repository root checks both; see README → Releasing.
 
-## 0.16.14
+## 0.16.15
 
-- **An idle check holds up to 85 seconds, not 50.** `HOLD_SECONDS_MAX`
-  follows the server's new cap (`WAKE_WAIT_SECONDS_MAX`), so an idle session
-  makes about 40 checks an hour instead of 70. The request timeout is the hold
-  plus its 15 s margin (100 s), so it is never shorter than the hold. A server
-  that still caps at 50 answers `400` to `wait=85` and the plugin falls back to
-  its polling schedule, as it does for any server that refuses `?wait=`.
+- **An idle check holds up to 50 seconds again.** 0.16.14 asked
+  the server for an 85 s hold (`wait=85`). The server's 85 s hold and its skip
+  list were rolled back after the p50/p95 gate missed, and a server that caps
+  at 50 answers `400` to `wait=85`, which sent 0.16.14 to its polling
+  schedule. `HOLD_SECONDS_MAX` is back at 50 (the server's
+  `WAKE_WAIT_SECONDS_MAX`); the request timeout stays the hold plus 15 s.
+  0.16.15 is the 0.16.13 behaviour under a new number: 0.16.14 was published,
+  so its number is not reused.
 
 ## 0.16.13
 

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 var DEFAULT_BASE_URL = "https://agents.harnessim.com";
-var HOLD_SECONDS_MAX = 85;
+var HOLD_SECONDS_MAX = 50;
 function clean(value) {
   if (value === undefined)
     return;
@@ -624,7 +624,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.14";
+var VERSION = "0.16.15";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
