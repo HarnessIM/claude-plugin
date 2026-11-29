@@ -40,6 +40,11 @@ set "pe=%PATHEXT%"
 if not defined pe set "pe=.COM;.EXE;.BAT;.CMD"
 rem Quotes round an entry are dropped first: they would unbalance the list.
 set "pth=%PATH:"=%"
+rem delayed expansion (on below) would eat a `!` in an entry (a `^`
+rem inside quotes is safe), so it is escaped here, while expansion is still
+rem off. Delayed expansion reads the `for` line once and `set "d=%%~d"` once,
+rem so the `!` is escaped twice and the loop reads every entry back unchanged.
+set "pth=%pth:!=^^^!%"
 setlocal EnableDelayedExpansion
 for %%d in ("%pth:;=" "%") do (
   set "d=%%~d"

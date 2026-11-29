@@ -6,6 +6,20 @@ equal) and adds an entry here, newest first. Claude Code only updates an
 installed plugin when that version changes. `bun scripts/plugin-version.ts`
 at the repository root checks both; see README → Releasing.
 
+## 0.16.13
+
+- **Windows: the headers helper no longer starts a bare `sh`.**
+  `.mcp.json`'s `headersHelper` begins `sh run.sh...`, and cmd.exe resolves a
+  bare name from every PATH entry, relative ones included, so a relative PATH
+  entry holding `sh.exe` or `sh.cmd` ran at session start. The string is now
+  `/bin/sh run.sh...`. On macOS and Linux that is the same program `sh` was
+  (POSIX's shell path), with the same output and no new message. On Windows
+  cmd reads `/bin/sh` as `\bin\sh` on the current drive's root, which is not
+  in any project folder, so it is not found and the existing `||` runs
+  `run.cmd`, as it did when no `sh` was installed. `run.cmd` also reads a
+  PATH entry containing `!` correctly now (delayed expansion used to cut the
+  entry short, so a bun or node in that folder was missed).
+
 ## 0.16.12
 
 - **The host token is asked for, optionally.** The plugin never
@@ -32,8 +46,7 @@ at the repository root checks both; see README → Releasing.
 
 ## 0.16.11
 
-- **Windows: the launcher's program lookup is hardened (follow-up to
-  0.16.9).** `scripts/run.cmd` no longer takes the first PATH hit unchecked.
+- **Windows: the launcher's program lookup is hardened.** `scripts/run.cmd` no longer takes the first PATH hit unchecked.
   It walks PATH entry by entry, skips any entry that is not a drive-absolute
   path (`.`, an empty entry, a relative or drive-relative one, UNC), takes a
   hit only when it is a real file and not a folder, and otherwise falls
