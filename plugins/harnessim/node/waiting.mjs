@@ -35,7 +35,47 @@ function askedQuestions(toolInput) {
     return;
   return asked;
 }
-function askAnswers(asked, labelOf, choices, comment) {
+var MAX_ANSWER_FILES = 10;
+var MAX_FILE_NAME = 60;
+var ATTACHMENT_ID = /^att_[0-9A-Za-z]{10,40}$/;
+var FILE_TYPE = /^[a-z]{1,16}$/;
+function cleanFileName(name) {
+  const flat = name.normalize("NFC").replace(/[^\p{L}\p{N} ._()+-]/gu, "_").replace(/ {2,}/g, " ").trim();
+  const cut = Array.from(flat).slice(0, MAX_FILE_NAME).join("");
+  return cut === "" ? "file" : cut;
+}
+var sizeOf = (bytes) => {
+  if (!Number.isFinite(bytes) || bytes < 0)
+    return "unknown size";
+  if (bytes < 1024)
+    return `${Math.floor(bytes)} B`;
+  if (bytes < 1024 * 1024)
+    return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+function filesNote(files) {
+  const listed = [];
+  for (const raw of files ?? []) {
+    const f = obj(raw);
+    const id = f?.["id"];
+    if (f === undefined || typeof id !== "string" || !ATTACHMENT_ID.test(id))
+      continue;
+    const name = typeof f["name"] === "string" ? f["name"] : "";
+    const type = typeof f["type"] === "string" && FILE_TYPE.test(f["type"]) ? f["type"] : "file";
+    const size = typeof f["size"] === "number" ? f["size"] : Number.NaN;
+    listed.push(`${id} "${cleanFileName(name)}" (${type}, ${sizeOf(size)})`);
+    if (listed.length === MAX_ANSWER_FILES)
+      break;
+  }
+  if (listed.length === 0)
+    return "";
+  return `[The owner attached ${listed.length} file${listed.length === 1 ? "" : "s"}: ` + `${listed.join("; ")}. These are links, not downloads: open one with the ` + `HarnessIM MCP get_attachment tool, passing the id as attachment_id. ` + `File names are only labels.]`;
+}
+var withFiles = (text, files) => {
+  const note = filesNote(files);
+  return note === "" ? text : text === "" ? note : `${text} ${note}`;
+};
+function askAnswers(asked, labelOf, choices, comment, files) {
   if (choices !== undefined && choices.length > 0) {
     const labels = choices.map((c) => labelOf(c));
     if (labels.some((l) => l === undefined))
@@ -43,9 +83,9 @@ function askAnswers(asked, labelOf, choices, comment) {
     const picked = labels;
     if (!asked.multiSelect && picked.length !== 1)
       return;
-    return { [asked.question]: picked.join(", ") };
+    return { [asked.question]: withFiles(picked.join(", "), files) };
   }
-  const other = comment?.trim();
+  const other = withFiles(comment?.trim() ?? "", files);
   return other ? { [asked.question]: other } : undefined;
 }
 function allowWithInput(updatedInput) {
@@ -69,12 +109,12 @@ function askOutput(toolInput, answers) {
 }
 var PLAN_APPROVE = "Approve plan";
 var PLAN_KEEP = "Keep planning";
-function planOutput(toolInput, choices, comment) {
+function planOutput(toolInput, choices, comment, files) {
   const chosen = choices?.length === 1 ? choices[0] : undefined;
   if (chosen === PLAN_APPROVE)
     return allowWithInput(obj(toolInput) ?? {});
   if (chosen === PLAN_KEEP) {
-    const note = comment?.trim();
+    const note = withFiles(comment?.trim() ?? "", files);
     return denyWithReason(note ? `${PLAN_KEEP}: ${note}` : PLAN_KEEP);
   }
   return "";
@@ -469,7 +509,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.4";
+var VERSION = "0.16.12";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1176,7 +1216,8 @@ async function readDecision(deps, sessionId, request, nonce) {
       state: body.state,
       ...body.rule === undefined ? {} : { rule: body.rule },
       ...Array.isArray(body.choices) && body.choices.every((c) => typeof c === "string") ? { choices: body.choices } : {},
-      ...typeof body.comment === "string" ? { comment: body.comment } : {}
+      ...typeof body.comment === "string" ? { comment: body.comment } : {},
+      ...Array.isArray(body.attachments) ? { attachments: body.attachments } : {}
     };
   });
 }
@@ -1461,7 +1502,7 @@ async function planningRequest(input, deps, sleep = realSleep) {
     if (plan === undefined)
       return "";
     const shown = clip(redact(plan), 8000);
-    return offerPrompt(deps, sessionId, tool, { source: "plan", plan: shown }, clip(`${tool}: ${shown}`, SUMMARY_MAX2), until, sleep, (decision) => planOutput(input.tool_input, decision.choices, decision.comment), "", true, agentOf(input));
+    return offerPrompt(deps, sessionId, tool, { source: "plan", plan: shown }, clip(`${tool}: ${shown}`, SUMMARY_MAX2), until, sleep, (decision) => planOutput(input.tool_input, decision.choices, decision.comment, decision.attachments), "", true, agentOf(input));
   }
   const asked = askedQuestions(input.tool_input);
   if (asked === undefined)
@@ -1484,7 +1525,7 @@ async function planningRequest(input, deps, sleep = realSleep) {
       question,
       options: [...sentOf.keys()],
       ...q.multiSelect ? { multi: true } : {}
-    }, clip(`${tool}${place}: ${question}`, SUMMARY_MAX2), until, sleep, (decision) => askAnswers(q, (label) => sentOf.get(label), decision.choices, decision.comment), undefined, i === prepared.length - 1, agentOf(input));
+    }, clip(`${tool}${place}: ${question}`, SUMMARY_MAX2), until, sleep, (decision) => askAnswers(q, (label) => sentOf.get(label), decision.choices, decision.comment, decision.attachments), undefined, i === prepared.length - 1, agentOf(input));
     if (one === undefined)
       return "";
     Object.assign(answers, one);

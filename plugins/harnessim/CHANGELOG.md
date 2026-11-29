@@ -6,6 +6,97 @@ equal) and adds an entry here, newest first. Claude Code only updates an
 installed plugin when that version changes. `bun scripts/plugin-version.ts`
 at the repository root checks both; see README → Releasing.
 
+## 0.16.12
+
+- **The host token is asked for, optionally.** The plugin never
+  sent `X-HarnessIM-Host-Token`: it read only `<config dir>/harnessim-cli/token`,
+  while the host keeps the token in the OS vault and falls back to
+  `<config dir>/harnessim/token`. Now, when the host program (`harnessim`) is
+  installed, the headers helper runs `harnessim host token` (argv only, stderr
+  discarded, 2 s at most; it is looked for in the installer folders, then on
+  PATH) and sends what it prints, but only if it is exactly a host token.
+  With the host absent, slow, failing or printing anything else, the plugin
+  reads `<config dir>/harnessim/token` itself, and with neither it sends no
+  header and says nothing. The old `harnessim-cli` folder is no longer read.
+- **Windows.** The session's Claude Code pid is found past the
+  `cmd.exe` that `run.cmd` runs under (one PowerShell call lists the
+  processes; no `ps` there). A watcher ends itself when a higher plugin
+  version sits next to its own folder, so an update no longer leaves the old
+  `watch.mjs` running (and holding its folder). With neither bun nor node on
+  PATH, SessionStart now says so once as a message the person sees, not only
+  on stderr. Old version folders are not deleted: a session still running
+  that version loads its hooks from there. On Windows the plugin also never
+  spawns a bare program name (the host is an absolute, existing
+  `harnessim.exe`; PowerShell comes from `%SystemRoot%`; no bare `ps`).
+  (Numbered 0.16.12: 0.16.10 and 0.16.11 went out first.)
+
+## 0.16.11
+
+- **Windows: the launcher's program lookup is hardened (follow-up to
+  0.16.9).** `scripts/run.cmd` no longer takes the first PATH hit unchecked.
+  It walks PATH entry by entry, skips any entry that is not a drive-absolute
+  path (`.`, an empty entry, a relative or drive-relative one, UNC), takes a
+  hit only when it is a real file and not a folder, and otherwise falls
+  through to the next entry. `.cmd`/`.bat` shims (npm-global, nvm-windows)
+  are found through PATHEXT (limited to `.com.exe.bat.cmd`), still never
+  from the current folder. The runtime no longer starts a bare `ps` on
+  Windows (Node and Bun search the current folder first for a bare name
+  there); its two `ps` calls return nothing on win32. Known and left open:
+  the `sh` in the MCP `headersHelper` is resolved by `cmd.exe` through PATH,
+  so a relative PATH entry holding a `sh.exe` or `sh.cmd` still runs; the
+  command string is shared with macOS and Linux and cannot test PATH there.
+  macOS and Linux are unchanged.
+
+## 0.16.9
+
+- **Windows: the launcher no longer runs a program from the current folder.** `cmd.exe` looks in the current folder before PATH for a bare
+  program name, so a project holding a `bun.exe`, `node.exe`, `where.exe` or
+  `sh.exe` ran it as the user when a session started there (since 0.7.2).
+  `scripts/run.cmd` now sets `NoDefaultCurrentDirectoryInExePath`, finds Bun
+  and Node by scanning PATH only (no `where`, which also searches the current
+  folder) and runs them by full path; the MCP `headersHelper` sets the same
+  variable before its `sh`. macOS and Linux are unchanged (the variable is
+  inert there, and `run.sh` is untouched).
+
+## 0.16.7
+
+- **Files on an own-words answer reach Claude as links.** When the
+  owner attaches files to an own-words answer (an `AskUserQuestion` "Other"
+  answer, or Keep planning feedback), `GET /wake/decision` now carries
+  `attachments` (id, name, type, size). The plugin adds one bounded line to
+  the answer text it already hands Claude Code: each file's id, name, type
+  and size, and "open one with the HarnessIM MCP get_attachment". It
+  downloads nothing. File names are user text, so they are cut to 60
+  characters, at most ten files are listed, and every character that is not
+  a letter, digit, space or `. _ + -` becomes `_` (no line break, quote,
+  bracket or markup can reach the answer). A server or an older plugin that
+  does not know the field behaves exactly as before.
+
+## 0.16.6
+
+- **A refused sign-in shows the server's real reason.** When
+  `/mcp` refuses the session's credential with a 401 or 403 and an error
+  envelope, Claude Code shows only "Sign in again". The `PostToolUseFailure`
+  hook on every HarnessIM tool now reads the envelope from the failed call's
+  error text and says `HarnessIM refused this sign-in: <code> - <message>`
+  to the person (`systemMessage`) and the agent (`additionalContext`). A
+  refusal while connecting, before any tool exists, still cannot be seen by
+  a hook. The `X-HarnessIM-Host-Token` side header is unchanged.
+
+## 0.16.5
+
+- **SessionStart passes the session's model on to `set_identity`.** `set_identity` takes an optional `model` (60 characters at
+  most), the session row keeps it and a move into Done copies it onto the
+  task's worker, which the similar-task forecast splits by. Claude Code's
+  SessionStart hook input carries the session's `model` on some starts (its
+  hooks reference: "Claude Code doesn't always include it"). When it does,
+  the hook adds `Pass model: "<name>" when you call set_identity, so the
+  work you finish is recorded with it.` to what it already says, on every
+  start, resume and compact. Only the agent calls `set_identity`, so the
+  plugin cannot add the argument itself. A start with no model, or a name
+  with characters outside letters, digits and `.:_-[]/+`, says nothing
+  more than before.
+
 ## 0.16.4
 
 - **A subagent's permission prompt no longer dies when a background task

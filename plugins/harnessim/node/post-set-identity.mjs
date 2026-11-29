@@ -593,7 +593,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.4";
+var VERSION = "0.16.12";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1032,13 +1032,60 @@ function writePointer(dataDir, pid, sessionId, source, now = new Date) {
   mkdirSync3(join6(dataDir, "by-pid"), { recursive: true });
   writeJsonAtomic(pointerPath(dataDir, pid), { sessionId, at: now.toISOString(), source });
 }
+function parseProcessTable(text) {
+  const table = new Map;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\d+),(\d+),(.+)$/.exec(line.trim());
+    if (m)
+      table.set(Number(m[1]), { ppid: Number(m[2]), name: m[3].trim() });
+  }
+  return table;
+}
+var winTable;
+function powershellPath(env) {
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
+  if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
+    return;
+  return `${root.replace(/[\\/]+$/, "")}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+function windowsProcesses() {
+  if (winTable)
+    return winTable;
+  try {
+    const shell = powershellPath(process.env);
+    if (shell === undefined) {
+      winTable = new Map;
+      return winTable;
+    }
+    const out = execFileSync(shell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.Name }"
+    ], { encoding: "utf8", timeout: 4000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    winTable = parseProcessTable(out);
+  } catch {
+    winTable = new Map;
+  }
+  return winTable;
+}
+function processName(pid) {
+  return process.platform === "win32" ? windowsProcesses().get(pid)?.name : undefined;
+}
+var SHIM_NAMES = new Set(["cmd.exe", "conhost.exe", "sh.exe", "bash.exe"]);
 function parentPid(pid) {
+  if (process.platform === "win32") {
+    const ppid = windowsProcesses().get(pid)?.ppid;
+    return ppid !== undefined && ppid > 0 ? ppid : undefined;
+  }
   try {
     const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
     const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     const ppid = Number(after[1]);
     return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
   } catch {
+    if (process.platform === "win32")
+      return;
     try {
       const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
         encoding: "utf8",
@@ -1060,10 +1107,15 @@ function ancestors(start, depth = 6, parent = parentPid) {
   }
   return out;
 }
-function claudePid(env, chain) {
+function claudePid(env, chain, nameOf = processName) {
   const fromEnv = Number(env.CLAUDE_PID);
   if (Number.isFinite(fromEnv) && fromEnv > 1)
     return fromEnv;
+  for (const pid of chain) {
+    const name = nameOf(pid)?.toLowerCase();
+    if (name === undefined || !SHIM_NAMES.has(name))
+      return pid;
+  }
   return chain[0];
 }
 function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
@@ -1088,16 +1140,66 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
 }
-function processArgv(pid) {
+function processArgv(pid, platform = process.platform, ps = runPs) {
+  if (platform === "win32" || process.platform === "win32")
+    return [];
   try {
     return readFileSync3(`/proc/${pid}/cmdline`, "utf8").split("\x00").filter(Boolean);
   } catch {
     try {
-      return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 }).trim().split(/\s+/);
+      return ps(pid).trim().split(/\s+/);
     } catch {
       return [];
     }
   }
+}
+function runPs(pid) {
+  return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 });
+}
+
+var AUTH_CODES = new Set([
+  "unauthorized",
+  "forbidden",
+  "invalid_token",
+  "token_expired",
+  "insufficient_scope"
+]);
+function asEnvelope(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return;
+  const o = value;
+  const inner = o.error && typeof o.error === "object" && !Array.isArray(o.error) ? o.error : o;
+  return typeof inner.code === "string" && typeof inner.message === "string" ? { code: inner.code, message: inner.message } : undefined;
+}
+function envelopeInText(text) {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start)
+    return;
+  try {
+    return asEnvelope(JSON.parse(text.slice(start, end + 1)));
+  } catch {
+    return;
+  }
+}
+function refusalNotice(error, toolResponse) {
+  const text = typeof error === "string" ? error : "";
+  const structured2 = asEnvelope(toolResponse?.structuredContent);
+  const envelope = envelopeInText(text) ?? structured2;
+  if (envelope === undefined)
+    return;
+  const authStatus = /\b(401|403)\b/.test(text);
+  if (!authStatus && !AUTH_CODES.has(envelope.code))
+    return;
+  const code = oneLine(envelope.code, 64);
+  const message = oneLine(envelope.message, 300);
+  return `HarnessIM refused this sign-in: ${code} - ${message}`;
+}
+function refusalOutput(event, notice) {
+  return JSON.stringify({
+    systemMessage: notice,
+    hookSpecificOutput: { hookEventName: event, additionalContext: notice }
+  });
 }
 
 var PROMPT_BUDGET_MS = 2500;
@@ -1186,6 +1288,11 @@ async function postHarnessimTool(input, deps) {
     return "";
   if (SET_IDENTITY_TOOL.test(input.tool_name ?? "")) {
     return input.hook_event_name === "PostToolUseFailure" ? "" : postSetIdentity(input, deps);
+  }
+  if (input.hook_event_name === "PostToolUseFailure") {
+    const refused = refusalNotice(input.error, input.tool_response);
+    if (refused !== undefined)
+      return refusalOutput("PostToolUseFailure", refused);
   }
   if (!answerSaysUnbound(input.tool_response, input.error))
     return "";

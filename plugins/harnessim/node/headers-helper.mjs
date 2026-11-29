@@ -211,13 +211,60 @@ function writePointer(dataDir, pid, sessionId, source, now = new Date) {
   mkdirSync2(join3(dataDir, "by-pid"), { recursive: true });
   writeJsonAtomic(pointerPath(dataDir, pid), { sessionId, at: now.toISOString(), source });
 }
+function parseProcessTable(text) {
+  const table = new Map;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\d+),(\d+),(.+)$/.exec(line.trim());
+    if (m)
+      table.set(Number(m[1]), { ppid: Number(m[2]), name: m[3].trim() });
+  }
+  return table;
+}
+var winTable;
+function powershellPath(env) {
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
+  if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
+    return;
+  return `${root.replace(/[\\/]+$/, "")}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+function windowsProcesses() {
+  if (winTable)
+    return winTable;
+  try {
+    const shell = powershellPath(process.env);
+    if (shell === undefined) {
+      winTable = new Map;
+      return winTable;
+    }
+    const out = execFileSync(shell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.Name }"
+    ], { encoding: "utf8", timeout: 4000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    winTable = parseProcessTable(out);
+  } catch {
+    winTable = new Map;
+  }
+  return winTable;
+}
+function processName(pid) {
+  return process.platform === "win32" ? windowsProcesses().get(pid)?.name : undefined;
+}
+var SHIM_NAMES = new Set(["cmd.exe", "conhost.exe", "sh.exe", "bash.exe"]);
 function parentPid(pid) {
+  if (process.platform === "win32") {
+    const ppid = windowsProcesses().get(pid)?.ppid;
+    return ppid !== undefined && ppid > 0 ? ppid : undefined;
+  }
   try {
     const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
     const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     const ppid = Number(after[1]);
     return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
   } catch {
+    if (process.platform === "win32")
+      return;
     try {
       const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
         encoding: "utf8",
@@ -239,10 +286,15 @@ function ancestors(start, depth = 6, parent = parentPid) {
   }
   return out;
 }
-function claudePid(env, chain) {
+function claudePid(env, chain, nameOf = processName) {
   const fromEnv = Number(env.CLAUDE_PID);
   if (Number.isFinite(fromEnv) && fromEnv > 1)
     return fromEnv;
+  for (const pid of chain) {
+    const name = nameOf(pid)?.toLowerCase();
+    if (name === undefined || !SHIM_NAMES.has(name))
+      return pid;
+  }
   return chain[0];
 }
 function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
@@ -267,16 +319,21 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
 }
-function processArgv(pid) {
+function processArgv(pid, platform = process.platform, ps = runPs) {
+  if (platform === "win32" || process.platform === "win32")
+    return [];
   try {
     return readFileSync2(`/proc/${pid}/cmdline`, "utf8").split("\x00").filter(Boolean);
   } catch {
     try {
-      return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 }).trim().split(/\s+/);
+      return ps(pid).trim().split(/\s+/);
     } catch {
       return [];
     }
   }
+}
+function runPs(pid) {
+  return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 });
 }
 
 var DEFAULT_BACKOFF = {
@@ -567,7 +624,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.4";
+var VERSION = "0.16.12";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -611,11 +668,12 @@ import {
   openSync,
   readSync,
   renameSync as renameSync2,
+  statSync as statSync2,
   unlinkSync as unlinkSync2,
   writeSync
 } from "node:fs";
 import { release } from "node:os";
-import { dirname, isAbsolute, join as join4 } from "node:path";
+import { dirname, isAbsolute, join as join4, win32 } from "node:path";
 var INSTALL_HEADER = "X-HarnessIM-Install";
 var OS_HEADER = "X-HarnessIM-Client-OS";
 var HOST_TOKEN_HEADER = "X-HarnessIM-Host-Token";
@@ -624,6 +682,8 @@ var INSTALL_ID = /^[0-9a-f]{32}$/;
 var OS_TEXT = /^[\x20-\x7e]{1,40}$/;
 var TOKEN_TEXT = /^hh_[A-Za-z0-9_-]{43}$/;
 var READ_MAX = 4096;
+var HOST_ASK_MS = 2000;
+var HOST_TOKEN_ARGS = ["host", "token"];
 function readSmallFile(path) {
   let fd;
   try {
@@ -685,6 +745,21 @@ function realDeps() {
       timeout: 2000,
       stdio: ["ignore", "pipe", "ignore"]
     }),
+    cwd: process.cwd(),
+    isFile: (path) => {
+      try {
+        return statSync2(path).isFile();
+      } catch {
+        return false;
+      }
+    },
+    execHost: (file, args, timeoutMs) => execFileSync2(file, args, {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      maxBuffer: READ_MAX,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"]
+    }),
     randomHex: () => randomBytes(16).toString("hex")
   };
 }
@@ -736,14 +811,70 @@ function hostTokenPath(d) {
     base = d.env["APPDATA"] || undefined;
   else
     base = absolute(d.env["XDG_CONFIG_HOME"]) ?? (d.home === "" ? undefined : join4(d.home, ".config"));
-  return base === undefined ? undefined : join4(base, "harnessim-cli", "token");
+  return base === undefined ? undefined : join4(base, "harnessim", "token");
+}
+function validToken(text) {
+  const t = text?.trim();
+  return t !== undefined && TOKEN_TEXT.test(t) ? t : undefined;
+}
+function hostProgramCandidates(d) {
+  if (d.platform === "win32")
+    return windowsHostCandidates(d);
+  const dirs = [];
+  for (const key of ["HARNESSIM_CLI_DIR", "HARNESSIM_HOST_DIR"]) {
+    const v = d.env[key];
+    if (v !== undefined && v !== "" && isAbsolute(v))
+      dirs.push(v);
+  }
+  if (d.home !== "")
+    dirs.push(`${d.home}/.local/bin`);
+  return [...dirs.map((dir) => `${dir.replace(/[\\/]+$/, "")}/harnessim`), "harnessim"];
+}
+var WIN_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
+function windowsHostCandidates(d) {
+  const dirs = [];
+  for (const key of ["HARNESSIM_CLI_DIR", "HARNESSIM_HOST_DIR"])
+    dirs.push(d.env[key] ?? "");
+  const local = d.env["LOCALAPPDATA"];
+  if (local !== undefined && local !== "")
+    dirs.push(`${local}\\Programs\\harnessim-cli`);
+  for (const entry of (d.env["Path"] ?? d.env["PATH"] ?? "").split(";"))
+    dirs.push(entry.trim().replace(/^"|"$/g, ""));
+  const out = [];
+  const here = d.cwd !== undefined && WIN_ABSOLUTE.test(d.cwd) ? win32.resolve(d.cwd).toLowerCase() : undefined;
+  for (const dir of dirs) {
+    if (!WIN_ABSOLUTE.test(dir))
+      continue;
+    const folder = win32.resolve(dir);
+    if (here !== undefined && folder.toLowerCase() === here)
+      continue;
+    const path = win32.join(folder, "harnessim.exe");
+    if (!out.includes(path) && d.isFile(path))
+      out.push(path);
+  }
+  return out;
+}
+function hostTokenFromProgram(d) {
+  const until = Date.now() + HOST_ASK_MS;
+  for (const file of hostProgramCandidates(d)) {
+    const left = until - Date.now();
+    if (left <= 0)
+      return;
+    try {
+      return validToken(d.execHost(file, HOST_TOKEN_ARGS, left));
+    } catch (e) {
+      if (e.code !== "ENOENT")
+        return;
+    }
+  }
+  return;
 }
 function hostToken(d) {
+  const asked = hostTokenFromProgram(d);
+  if (asked !== undefined)
+    return asked;
   const path = hostTokenPath(d);
-  if (path === undefined)
-    return;
-  const text = d.readText(path)?.trim();
-  return text !== undefined && TOKEN_TEXT.test(text) ? text : undefined;
+  return path === undefined ? undefined : validToken(d.readText(path));
 }
 function clientHeaders(dataDir, d = realDeps()) {
   const out = {};

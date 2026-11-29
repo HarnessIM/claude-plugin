@@ -591,7 +591,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.4";
+var VERSION = "0.16.12";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -929,13 +929,60 @@ function writePointer(dataDir, pid, sessionId, source, now = new Date) {
   mkdirSync3(join5(dataDir, "by-pid"), { recursive: true });
   writeJsonAtomic(pointerPath(dataDir, pid), { sessionId, at: now.toISOString(), source });
 }
+function parseProcessTable(text) {
+  const table = new Map;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\d+),(\d+),(.+)$/.exec(line.trim());
+    if (m)
+      table.set(Number(m[1]), { ppid: Number(m[2]), name: m[3].trim() });
+  }
+  return table;
+}
+var winTable;
+function powershellPath(env) {
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
+  if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
+    return;
+  return `${root.replace(/[\\/]+$/, "")}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+function windowsProcesses() {
+  if (winTable)
+    return winTable;
+  try {
+    const shell = powershellPath(process.env);
+    if (shell === undefined) {
+      winTable = new Map;
+      return winTable;
+    }
+    const out = execFileSync(shell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.Name }"
+    ], { encoding: "utf8", timeout: 4000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    winTable = parseProcessTable(out);
+  } catch {
+    winTable = new Map;
+  }
+  return winTable;
+}
+function processName(pid) {
+  return process.platform === "win32" ? windowsProcesses().get(pid)?.name : undefined;
+}
+var SHIM_NAMES = new Set(["cmd.exe", "conhost.exe", "sh.exe", "bash.exe"]);
 function parentPid(pid) {
+  if (process.platform === "win32") {
+    const ppid = windowsProcesses().get(pid)?.ppid;
+    return ppid !== undefined && ppid > 0 ? ppid : undefined;
+  }
   try {
     const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
     const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     const ppid = Number(after[1]);
     return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
   } catch {
+    if (process.platform === "win32")
+      return;
     try {
       const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
         encoding: "utf8",
@@ -957,10 +1004,15 @@ function ancestors(start, depth = 6, parent = parentPid) {
   }
   return out;
 }
-function claudePid(env, chain) {
+function claudePid(env, chain, nameOf = processName) {
   const fromEnv = Number(env.CLAUDE_PID);
   if (Number.isFinite(fromEnv) && fromEnv > 1)
     return fromEnv;
+  for (const pid of chain) {
+    const name = nameOf(pid)?.toLowerCase();
+    if (name === undefined || !SHIM_NAMES.has(name))
+      return pid;
+  }
   return chain[0];
 }
 function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
@@ -985,16 +1037,21 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
 }
-function processArgv(pid) {
+function processArgv(pid, platform = process.platform, ps = runPs) {
+  if (platform === "win32" || process.platform === "win32")
+    return [];
   try {
     return readFileSync2(`/proc/${pid}/cmdline`, "utf8").split("\x00").filter(Boolean);
   } catch {
     try {
-      return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 }).trim().split(/\s+/);
+      return ps(pid).trim().split(/\s+/);
     } catch {
       return [];
     }
   }
+}
+function runPs(pid) {
+  return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 });
 }
 
 var NO_TOKEN_SLEEP_MS = 5000;
@@ -1175,6 +1232,40 @@ function abortableSleep(ms, signal) {
 }
 
 import { appendFileSync } from "node:fs";
+import { dirname as dirname3 } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { readdirSync as readdirSync2 } from "node:fs";
+import { basename, dirname as dirname2, sep } from "node:path";
+var SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+function parts(v) {
+  const m = SEMVER.exec(v);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+}
+function newer(a, b) {
+  const x = parts(a);
+  const y = parts(b);
+  if (!x || !y)
+    return false;
+  for (let i = 0;i < 3; i++) {
+    if (x[i] !== y[i])
+      return x[i] > y[i];
+  }
+  return false;
+}
+function supersededBy(root, list = (dir) => readdirSync2(dir)) {
+  const mine = basename(root);
+  if (!SEMVER.test(mine))
+    return;
+  const parent = dirname2(root);
+  if (!parent.split(sep).includes("cache"))
+    return;
+  try {
+    return list(parent).filter((name) => newer(name, mine)).sort((a, b) => newer(a, b) ? -1 : 1)[0];
+  } catch {
+    return;
+  }
+}
 
 import { homedir } from "node:os";
 async function readStdin(limit = 1e6) {
@@ -1241,6 +1332,12 @@ var controller = new AbortController;
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(sig, () => controller.abort());
 process.stdout.on("error", () => controller.abort());
+var pluginRoot = dirname3(dirname3(fileURLToPath(import.meta.url)));
+var newerVersion = setInterval(() => {
+  if (supersededBy(pluginRoot) !== undefined)
+    controller.abort();
+}, 30000);
+newerVersion.unref();
 var once = process.argv.includes("--once");
 var chain = ancestors(process.ppid);
 if (deps.env.HARNESSIM_DEBUG_LOG) {

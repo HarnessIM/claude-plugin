@@ -29,6 +29,16 @@ else
   # headersHelper must still answer JSON, or the MCP connection fails.
   [ "$name" = headers-helper ] && echo '{}'
   echo "HarnessIM plugin: neither bun nor node is on PATH, so $name did not run. Install Node.js or Bun." >&2
+  # stderr is not shown to the person: say it once where they can see it.
+  # A SessionStart hook's `systemMessage` is shown; a marker file
+  # in the plugin's data folder keeps it to one time.
+  if [ "$name" = session-start ]; then
+    said="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/harnessim-harnessim}/no-runtime-said"
+    if [ ! -e "$said" ]; then
+      mkdir -p "$(dirname -- "$said")" 2>/dev/null && : >"$said" 2>/dev/null
+      echo '{"systemMessage":"HarnessIM plugin: neither bun nor node is on PATH, so its hooks and wake monitor cannot run. Install Node.js or Bun, then restart Claude Code."}'
+    fi
+  fi
   exit 0
 fi
 exec "$runtime" "$root/node/$name.mjs" "$@"
