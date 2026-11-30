@@ -6,6 +6,21 @@ equal) and adds an entry here, newest first. Claude Code only updates an
 installed plugin when that version changes. `bun scripts/plugin-version.ts`
 at the repository root checks both; see README → Releasing.
 
+## 0.16.16
+
+- **The newest version's watcher removes its own unused older version
+  folders, and a superseded watcher exits at start.** The watcher
+  cleanup of landed after 0.16.15 was published without a bump;
+  0.16.16 carries it. The new `src/lib/old-versions.ts` lists the running
+  processes (`ps -axww -o args=` plus `/proc/*/cwd` reads on Linux and macOS;
+  on Windows PowerShell `Get-CimInstance Win32_Process`, started by the
+  absolute `powershellPath`, never a bare program) and removes only version
+  folders no process uses. `src/bin/watch.ts` checks at once whether a newer
+  version's watcher is running and exits if so, and runs the cleanup 10 s
+  after start. If the process list cannot be read (`ps` or PowerShell
+  failed) nothing is removed. The bundled Codex watcher and hook carry the
+  new runtime version.
+
 ## 0.16.15
 
 - **An idle check holds up to 50 seconds again.** 0.16.14 asked

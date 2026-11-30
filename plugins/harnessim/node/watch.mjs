@@ -591,7 +591,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.15";
+var VERSION = "0.16.16";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1232,7 +1232,7 @@ function abortableSleep(ms, signal) {
 }
 
 import { appendFileSync } from "node:fs";
-import { dirname as dirname3 } from "node:path";
+import { dirname as dirname4 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readdirSync as readdirSync2 } from "node:fs";
@@ -1265,6 +1265,136 @@ function supersededBy(root, list = (dir) => readdirSync2(dir)) {
   } catch {
     return;
   }
+}
+
+import { execFileSync as execFileSync2 } from "node:child_process";
+import {
+  lstatSync,
+  readdirSync as readdirSync3,
+  readlinkSync,
+  realpathSync,
+  rmSync as rmSync2
+} from "node:fs";
+import { basename as basename2, dirname as dirname3, join as join6, sep as sep2 } from "node:path";
+var SEMVER2 = /^\d+\.\d+\.\d+$/;
+var NAME = "harnessim";
+function ownVersionRoot(root) {
+  if (!SEMVER2.test(basename2(root)))
+    return false;
+  const plugin = dirname3(root);
+  const marketplace = dirname3(plugin);
+  const cache = dirname3(marketplace);
+  return basename2(plugin) === NAME && basename2(marketplace) === NAME && basename2(cache) === "cache";
+}
+function norm(text) {
+  return text.replaceAll("\\", "/").toLowerCase();
+}
+function inUse(dir, texts) {
+  const needle = norm(dir).replace(/\/+$/, "");
+  for (const raw of texts) {
+    const text = norm(raw);
+    let from = 0;
+    for (;; ) {
+      const at = text.indexOf(needle, from);
+      if (at < 0)
+        break;
+      const next = text.charAt(at + needle.length);
+      if (!/[0-9a-z._-]/.test(next))
+        return true;
+      from = at + 1;
+    }
+  }
+  return false;
+}
+function removableVersions(root, deps) {
+  if (!ownVersionRoot(root))
+    return [];
+  const mine = basename2(root);
+  const parent = dirname3(root);
+  let names;
+  try {
+    names = deps.list(parent);
+  } catch {
+    return [];
+  }
+  const old = names.filter((n) => SEMVER2.test(n) && newer(mine, n));
+  if (old.length === 0)
+    return [];
+  const texts = deps.processes();
+  if (texts === undefined || texts.length === 0)
+    return [];
+  return old.map((n) => join6(parent, n)).filter((dir) => dirname3(dir) === parent && deps.isPlainDir(dir) && !inUse(dir, texts));
+}
+function cleanOldVersions(root, deps = realDeps()) {
+  const done = [];
+  try {
+    for (const dir of removableVersions(root, deps)) {
+      try {
+        deps.remove(dir);
+        done.push(dir);
+      } catch {}
+    }
+  } catch {}
+  return done;
+}
+function processTexts() {
+  try {
+    if (process.platform === "win32") {
+      const shell = powershellPath(process.env);
+      if (shell === undefined)
+        return;
+      const out2 = execFileSync2(shell, [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process | ForEach-Object { $_.ExecutablePath; $_.CommandLine }"
+      ], {
+        encoding: "utf8",
+        timeout: 8000,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+      return out2.split(/\r?\n/).filter(Boolean);
+    }
+    const out = execFileSync2("ps", ["-axww", "-o", "args="], {
+      encoding: "utf8",
+      timeout: 4000,
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const texts = out.split(`
+`).filter(Boolean);
+    try {
+      for (const pid of readdirSync3("/proc")) {
+        if (!/^\d+$/.test(pid))
+          continue;
+        try {
+          texts.push(readlinkSync(`/proc/${pid}/cwd`));
+        } catch {}
+      }
+    } catch {}
+    return texts;
+  } catch {
+    return;
+  }
+}
+function realDeps() {
+  return {
+    list: (dir) => readdirSync3(dir),
+    isPlainDir: (path) => {
+      try {
+        const st = lstatSync(path);
+        if (!st.isDirectory() || st.isSymbolicLink())
+          return false;
+        const parentReal = realpathSync(dirname3(path));
+        return realpathSync(path) === join6(parentReal, basename2(path)) && !path.includes(`${sep2}..${sep2}`);
+      } catch {
+        return false;
+      }
+    },
+    processes: processTexts,
+    remove: (path) => rmSync2(path, { recursive: true, force: true })
+  };
 }
 
 import { homedir } from "node:os";
@@ -1332,12 +1462,18 @@ var controller = new AbortController;
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(sig, () => controller.abort());
 process.stdout.on("error", () => controller.abort());
-var pluginRoot = dirname3(dirname3(fileURLToPath(import.meta.url)));
+var pluginRoot = dirname4(dirname4(fileURLToPath(import.meta.url)));
+if (supersededBy(pluginRoot) !== undefined)
+  process.exit(0);
 var newerVersion = setInterval(() => {
   if (supersededBy(pluginRoot) !== undefined)
     controller.abort();
 }, 30000);
 newerVersion.unref();
+var cleanup = setTimeout(() => {
+  cleanOldVersions(pluginRoot);
+}, 1e4);
+cleanup.unref();
 var once = process.argv.includes("--once");
 var chain = ancestors(process.ppid);
 if (deps.env.HARNESSIM_DEBUG_LOG) {
