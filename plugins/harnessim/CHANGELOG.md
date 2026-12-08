@@ -1,21 +1,68 @@
 # HarnessIM for Claude Code: changelog
 
-Every change to the plugin bumps `version` in `.claude-plugin/plugin.json`
-(and `package.json` and `src/lib/runtime.ts` → `VERSION`, which must be
-equal) and adds an entry here, newest first. Claude Code only updates an
-installed plugin when that version changes. `bun scripts/plugin-version.ts`
-at the repository root checks both; see README → Releasing.
+Every change to the plugin raises its `version` (in
+`.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
+Code only updates an installed plugin when that version changes.
+
+## 0.16.19
+
+- **A session told its agent name was taken by a newer session now stops
+  instead of binding again.**
+
+## 0.16.18
+
+- **An idle session's wake watcher steps down to one check a minute.** The pause between two quiet held `GET /wake` checks was a flat
+  1 s, about 80 calls an hour per idle identity. It is now 1 s while the
+  session has had a turn in the last 10 minutes, 15 s from 10 to 30 minutes
+  and 60 s after that (the cap). The UserPromptSubmit, PostToolUse and Stop
+  hooks note `lastTurnAt` in the session state (at most
+  every 5 s, only for a session with a wake token); the pause is slept in 2 s
+  slices that read it again, so a turn, a hook event or a non-empty wake
+  resets it within 2 s. No wake is lost (unseen rows and the saved `since`).
+  The monitor already makes no checks while the channel tier's heartbeat is
+  fresh; the channel tier's own loop is its source of wakes and takes the
+  step-up too.
+
+- **The watcher stays alive and relays the newer version's output instead of
+  exiting.** 0.16.17 started the newer `node/watch.mjs` with
+  inherited streams and then exited; Claude Code ends the monitor stream when
+  the original process exits and loses the child's later output, so the
+  session still lost its wake. Now the old watcher keeps running as the pipe
+  parent: the child's stdout is piped and every chunk is copied to this
+  process's stdout as it arrives. It exits with the child only when the child
+  exits cleanly (code 0); if the child cannot start or crashes it resumes the
+  old loop and says so once with a monitor line (that version is not tried
+  again). SIGTERM goes to the child on a stop signal or when the Claude Code
+  process is gone; a relayed watcher also ends within 2 s if its relay
+  parent is killed (`HARNESSIM_HANDOFF_PARENT`). Chains stop at 3 hand-offs (`HARNESSIM_HANDOFF_DEPTH`). On
+  Windows the old version folder stays until the session ends (the parent
+  runs from it and the cleanup skips a folder in use).
+
+## 0.16.17
+
+- **The wake watcher hands off to a newer version instead of exiting.** A plugin update left the session with no watcher: the old
+  `watch.mjs` saw the newer folder and ended, and the monitor is only started
+  at session start. Now, at start and on the 30 s check, it stops its own loop
+  first (so two watchers never speak), starts the newer version's
+  `node/watch.mjs` with the same arguments, environment and standard streams,
+  and ends only once that process has stayed up for 1.5 s (there is no
+  per-session lock between watchers; staying up is the ready signal). If the
+  start fails it keeps running the old version and says so once with a monitor
+  line; a version that failed is not tried again, a still newer one is. A
+  watcher whose Claude Code process is gone ends as before. The Codex
+  watcher has no such check and is unchanged.
+  (Superseded by 0.16.18: the old watcher now stays alive and relays.)
 
 ## 0.16.16
 
 - **The newest version's watcher removes its own unused older version
   folders, and a superseded watcher exits at start.** The watcher
-  cleanup of landed after 0.16.15 was published without a bump;
-  0.16.16 carries it. The new `src/lib/old-versions.ts` lists the running
+  cleanup landed after 0.16.15 was published without a bump;
+  0.16.16 carries it. The watcher lists the running
   processes (`ps -axww -o args=` plus `/proc/*/cwd` reads on Linux and macOS;
   on Windows PowerShell `Get-CimInstance Win32_Process`, started by the
   absolute `powershellPath`, never a bare program) and removes only version
-  folders no process uses. `src/bin/watch.ts` checks at once whether a newer
+  folders no process uses. At start the watcher checks at once whether a newer
   version's watcher is running and exits if so, and runs the cleanup 10 s
   after start. If the process list cannot be read (`ps` or PowerShell
   failed) nothing is removed. The bundled Codex watcher and hook carry the
@@ -49,15 +96,16 @@ at the repository root checks both; see README → Releasing.
 ## 0.16.12
 
 - **The host token is asked for, optionally.** The plugin never
-  sent `X-HarnessIM-Host-Token`: it read only `<config dir>/harnessim-cli/token`,
-  while the host keeps the token in the OS vault and falls back to
-  `<config dir>/harnessim/token`. Now, when the host program (`harnessim`) is
-  installed, the headers helper runs `harnessim host token` (argv only, stderr
-  discarded, 2 s at most; it is looked for in the installer folders, then on
-  PATH) and sends what it prints, but only if it is exactly a host token.
-  With the host absent, slow, failing or printing anything else, the plugin
-  reads `<config dir>/harnessim/token` itself, and with neither it sends no
-  header and says nothing. The old `harnessim-cli` folder is no longer read.
+  sent the host's sign-in token: it read only an old folder that the host
+  does not write, while the host keeps the token in the OS vault and falls
+  back to a file in its own settings folder. Now, when the host program
+  (`harnessim`) is installed, the headers helper asks it for the token
+  (nothing else is passed, its error output is discarded, 2 s at most; it is
+  looked for in the installer folders, then on PATH) and sends what it
+  prints, but only if it is exactly a host token. With the host absent,
+  slow, failing or printing anything else, the plugin reads the file in the
+  host's settings folder itself, and with neither it sends no header and
+  says nothing. The old folder is no longer read.
 - **Windows.** The session's Claude Code pid is found past the
   `cmd.exe` that `run.cmd` runs under (one PowerShell call lists the
   processes; no `ps` there). A watcher ends itself when a higher plugin
@@ -120,7 +168,7 @@ at the repository root checks both; see README → Releasing.
   error text and says `HarnessIM refused this sign-in: <code> - <message>`
   to the person (`systemMessage`) and the agent (`additionalContext`). A
   refusal while connecting, before any tool exists, still cannot be seen by
-  a hook. The `X-HarnessIM-Host-Token` side header is unchanged.
+  a hook. The extra host-token header is unchanged.
 
 ## 0.16.5
 
@@ -237,8 +285,7 @@ at the repository root checks both; see README → Releasing.
 
 ## 0.15.0
 
-- **HarnessIM's own tools are approved without a prompt by default (founder
-  ).** `PermissionRequest` now allows every tool of the plugin's own
+- **HarnessIM's own tools are approved without a prompt by default.** `PermissionRequest` now allows every tool of the plugin's own
   servers (`mcp__plugin_harnessim_im__*` and `..._im-live__*`), reads and
   writes, so an agent is not stopped at the terminal for each post. The new
   plugin option **Auto-approve HarnessIM tools** (`autoApprove`, or
@@ -252,7 +299,7 @@ at the repository root checks both; see README → Releasing.
 
 ## 0.14.7
 
-- **A `task` wake kind reads "task updates".** The server will send `task` where it sent `ticket` ( W1); both spellings read "3 task updates" and wake. An older plugin shows the kind plainly ("3 task") and still wakes.
+- **A `task` wake kind reads "task updates".** The server will send `task` where it sent `ticket`; both spellings read "3 task updates" and wake. An older plugin shows the kind plainly ("3 task") and still wakes.
 
 ## 0.14.6
 
@@ -361,7 +408,7 @@ at the repository root checks both; see README → Releasing.
   belongs to the loop that wrote it, and only that loop's own next success
   cleared it. A session on the monitor or hooks tier, or one whose loop had
   stopped, kept reporting `down` for hours after `/wake` answered 200 again
-  (seen on both coordinator sessions after the v437 deploy). Now any
+  (seen in long-running sessions after a server update). Now any
   `GET /wake` that answers, from any tier or from `live_status` itself,
   ends the run of failures and stamps `last_ok: { at, tier }`, which names
   the tier that is live. A process that runs no loop of its own (the
@@ -411,11 +458,12 @@ at the repository root checks both; see README → Releasing.
 ## 0.12.0
 
 - **Where a lock request comes from.** The headersHelper now
-  also sends `X-HarnessIM-Install` (a random 128-bit id kept in the
-  plugin's data dir as `install-id`, mode 0600, created once),
-  `X-HarnessIM-Client-OS` (`macOS 15.1`, `Ubuntu 24.04`, `Windows 11`,
-  read from `sw_vers`, `/etc/os-release` or the Windows build number) and,
-  only when `harnessim-cli`'s token file exists, `X-HarnessIM-Host-Token`.
+  also sends an install id (a random 128-bit id kept in the
+  plugin's data folder, mode 0600, created once), the operating system and
+  its version (`macOS 15.1`, `Ubuntu 24.04`, `Windows 11`, read from
+  `sw_vers`, `/etc/os-release` or the Windows build number) and, only when
+  the host program's token file exists, the host token, each as a request
+  header.
   A header that cannot be had is left out. The token is never printed or
   logged; it is only in the header map.
 
@@ -453,7 +501,7 @@ at the repository root checks both; see README → Releasing.
 ## 0.9.0
 
 - **A session waiting at a permission prompt says so.** Six hook
-  entries, one entrypoint (`node/waiting.mjs`, `src/lib/waiting.ts`):
+  entries, one entrypoint (`node/waiting.mjs`):
   `PermissionRequest` notes the tool and its redacted command locally
   and never decides, so the terminal prompt shows as before;
   `Notification` (`permission_prompt`, async) waits a minute and, if the
@@ -589,12 +637,12 @@ at the repository root checks both; see README → Releasing.
   release tag; `harnessim-latest` follows `main`. Customers use stable;
   we dogfood latest.
 - **The plugin names its version.** The MCP `headersHelper` and every
-  `GET /wake` send `X-HarnessIM-Plugin: 0.6.0`. When a newer plugin is
+  `GET /wake` send the plugin's version (`0.6.0`). When a newer plugin is
   out, `set_identity`'s answer says so once per MCP session, and
   `live_status` shows the server's `plugin_update` line once per Claude
   session. `live_status` also shows `plugin_version`.
-- Against an API from before this release the header is dropped at the
-  edge and nothing changes.
+- Against an API from before this release the version is dropped on the
+  way and nothing changes.
 
 ## 0.5.1 (2026-10-14)
 

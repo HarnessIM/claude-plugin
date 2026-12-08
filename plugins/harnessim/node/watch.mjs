@@ -56,11 +56,13 @@ class HttpError extends Error {
   status;
   code;
   retryAfterSeconds;
-  constructor(status, code, message, retryAfterSeconds) {
+  reason;
+  constructor(status, code, message, retryAfterSeconds, reason) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
     this.name = "HttpError";
   }
 }
@@ -511,14 +513,17 @@ class WakeClient {
       });
       if (!response.ok) {
         let code;
+        let reason;
         try {
           const body2 = await response.json();
           code = body2.error?.code;
+          reason = body2.error?.reason;
         } catch {
           code = undefined;
+          reason = undefined;
         }
         const retry = Number(response.headers.get("retry-after"));
-        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined);
+        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason);
       }
       const body = await response.json();
       if (typeof body.new !== "boolean" || body.since !== null && typeof body.since !== "string") {
@@ -591,7 +596,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.16";
+var VERSION = "0.16.19";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -708,6 +713,14 @@ function identityLostNotice(identity) {
     return REFUSED_NOTICE;
   return `HarnessIM: this session lost its identity after a reconnect (was @${arg}). ` + `Call set_identity("${arg}") to restore live delivery.`;
 }
+function takenOverNotice(identity) {
+  const arg = rebindArgument(identity);
+  const rule = "this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask.";
+  return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
+}
+function lostNoticeOf(state) {
+  return state.identityLost?.via === "taken_over" ? takenOverNotice(state.identity) : identityLostNotice(state.identity);
+}
 function identityLostRemedy(identity) {
   const arg = rebindArgument(identity);
   return arg === undefined ? "Call set_identity to restore live delivery (run /mcp first if HarnessIM tools are missing)." : `Call set_identity("${arg}") to restore live delivery (run /mcp first if HarnessIM tools are missing).`;
@@ -733,6 +746,37 @@ function claimIdentityLost(dataDir, sessionId, via, options = {}) {
     return;
   }
 }
+function claimTakenOver(dataDir, sessionId, options = {}) {
+  const now = options.now ?? new Date;
+  try {
+    return updateState(dataDir, sessionId, (state) => {
+      if (state.identityLost?.via === "taken_over")
+        return;
+      const at = now.toISOString();
+      state.identityLost = {
+        ...state.identity ? { identity: state.identity } : {},
+        via: "taken_over",
+        at: state.identityLost?.at ?? at,
+        toldAt: at
+      };
+      return takenOverNotice(state.identity);
+    }, now);
+  } catch {
+    return;
+  }
+}
+var TAKEN_OVER_LINE = /^Identity: none — .* was taken over at /m;
+function answerSaysTakenOver(toolResponse, error) {
+  const structured = structuredCode(toolResponse);
+  if (structured !== undefined)
+    return structured.code === "identity_taken_over";
+  const text = [
+    toolText(toolResponse),
+    typeof error === "string" ? error : ""
+  ].join(`
+`);
+  return /"code"\s*:\s*"identity_taken_over"/.test(text) || TAKEN_OVER_LINE.test(text);
+}
 function answerSaysUnbound(toolResponse, error) {
   const parts = [];
   const structured = structuredCode(toolResponse);
@@ -744,6 +788,8 @@ function answerSaysUnbound(toolResponse, error) {
     parts.push(error);
   const text = parts.join(`
 `);
+  if (TAKEN_OVER_LINE.test(text))
+    return false;
   if (/^Identity: none\b/m.test(text))
     return true;
   if (!/"code"\s*:\s*"identity_required"/.test(text))
@@ -764,6 +810,15 @@ function identityLostStatus(state, probe) {
   if (lost === undefined && !(refused && state.identity))
     return null;
   const identity = lost?.identity ?? state.identity;
+  if (lost?.via === "taken_over") {
+    return {
+      summary: takenOverNotice(identity),
+      was: identity ?? null,
+      since: lost.at,
+      detected_by: "a HarnessIM tool answered that a newer session holds the name",
+      do: "Stop using this agent name and tell your person; do not bind it again unless they ask."
+    };
+  }
   return {
     summary: identityLostNotice(identity),
     was: identity ?? null,
@@ -775,6 +830,9 @@ function identityLostStatus(state, probe) {
 
 function isRefusal(error) {
   return error instanceof HttpError && (error.status === 401 || error.status === 403 || error.status === 404);
+}
+function isTakenOver(error) {
+  return error instanceof HttpError && error.status === 401 && error.reason === "identity_taken_over";
 }
 async function askWake(deps, sessionId, wake, nowMs, ask) {
   const configured = `${loadDepsConfig(deps).baseUrl}/wake`;
@@ -845,6 +903,15 @@ async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
   try {
     answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs, signal, wait));
   } catch (error) {
+    if (isTakenOver(error)) {
+      if (!wake.dead) {
+        markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
+      }
+      const text = claimTakenOver(deps.dataDir, sessionId, {
+        now: new Date(nowMs)
+      });
+      return text === undefined ? { kind: "dead" } : { kind: "lost", text };
+    }
     if (isRefusal(error)) {
       if (wake.dead)
         return lostOrDead(deps, sessionId, nowMs);
@@ -885,6 +952,11 @@ async function probeWake(deps, sessionId, timeoutMs) {
       ...pluginUpdate === undefined ? {} : { pluginUpdate }
     };
   } catch (error) {
+    if (isTakenOver(error)) {
+      return {
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+      };
+    }
     if (isRefusal(error)) {
       return {
         wakeToken: "refused by server — this session's identity was lost (its MCP session ended or reconnected); call set_identity"
@@ -917,6 +989,58 @@ function claimToolsUpdate(dataDir, sessionId, line, now = new Date) {
   } catch {
     return line;
   }
+}
+
+var ACTIVE_GAP_MS = 1000;
+var FIRST_STEP_AFTER_MS = 10 * 60000;
+var FIRST_STEP_GAP_MS = 15000;
+var SECOND_STEP_AFTER_MS = 30 * 60000;
+var IDLE_GAP_CAP_MS = 60000;
+var IDLE_SLICE_MS = 2000;
+var NOTE_TURN_MIN_MS = 5000;
+function idleGapMs(idleForMs) {
+  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
+    return ACTIVE_GAP_MS;
+  if (idleForMs < SECOND_STEP_AFTER_MS)
+    return FIRST_STEP_GAP_MS;
+  return IDLE_GAP_CAP_MS;
+}
+async function sleepIdleGap(o) {
+  let slept = 0;
+  while (!o.signal.aborted) {
+    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
+    const left = idleGapMs(o.now() - last) - slept;
+    if (left <= 0)
+      return;
+    const step = Math.min(left, IDLE_SLICE_MS);
+    await o.sleep(step, o.signal);
+    slept += step;
+  }
+}
+function readLastTurnAt(dataDir, sessionId) {
+  try {
+    const at = loadState(dataDir, sessionId).lastTurnAt;
+    if (at === undefined)
+      return;
+    const ms = Date.parse(at);
+    return Number.isFinite(ms) ? ms : undefined;
+  } catch {
+    return;
+  }
+}
+function noteTurn(dataDir, sessionId, now = Date.now()) {
+  try {
+    const state = loadState(dataDir, sessionId);
+    if (state.wake === undefined)
+      return;
+    const last = readLastTurnAt(dataDir, sessionId);
+    if (last !== undefined && now - last < NOTE_TURN_MIN_MS && now >= last) {
+      return;
+    }
+    updateState(dataDir, sessionId, (s) => {
+      s.lastTurnAt = new Date(now).toISOString();
+    });
+  } catch {}
 }
 
 import { execFileSync } from "node:child_process";
@@ -1060,7 +1184,7 @@ var REFUSED_CONFIRM_MS = 1e4;
 var SUPPRESSED_SLEEP_MS = 1e4;
 var POLL_TIMEOUT_MS = 1e4;
 var HOLD_TIMEOUT_EXTRA_MS = 15000;
-var HELD_GAP_MS = 1000;
+var HELD_GAP_MS = ACTIVE_GAP_MS;
 var DOWN_AFTER_FAILURES = 5;
 var DOWN_AFTER_MS = 180000;
 function downReason(errorClass) {
@@ -1132,6 +1256,7 @@ async function runLoop(deps) {
   let ticks = 0;
   let hold = config.holdSeconds;
   let idleMs = pollMs;
+  let activeAt = now();
   while (!deps.signal.aborted) {
     if (deps.maxTicks !== undefined && ticks >= deps.maxTicks)
       break;
@@ -1194,8 +1319,10 @@ async function runLoop(deps) {
     }
     if (outcome.kind === "lost")
       notify(outcome.text);
-    if (outcome.kind === "wake")
+    if (outcome.kind === "wake") {
+      activeAt = now();
       await deps.deliver(outcome.notice, session);
+    }
     let wait;
     if (outcome.kind === "no_token")
       wait = NO_TOKEN_SLEEP_MS;
@@ -1204,8 +1331,19 @@ async function runLoop(deps) {
     else if (outcome.kind === "dead" || outcome.kind === "lost") {
       wait = DEAD_SLEEP_MS;
     } else if (outcome.held === true) {
-      wait = HELD_GAP_MS;
       idleMs = pollMs;
+      if (outcome.kind === "wake")
+        wait = HELD_GAP_MS;
+      else {
+        await sleepIdleGap({
+          sleep: deps.sleep,
+          signal: deps.signal,
+          now,
+          lastTurnAt: () => readLastTurnAt(deps.dataDir, session.sessionId),
+          floorAt: () => activeAt
+        });
+        continue;
+      }
     } else if (outcome.kind === "wake") {
       wait = pollMs;
       idleMs = pollMs;
@@ -1232,7 +1370,7 @@ function abortableSleep(ms, signal) {
 }
 
 import { appendFileSync } from "node:fs";
-import { dirname as dirname4 } from "node:path";
+import { dirname as dirname5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readdirSync as readdirSync2 } from "node:fs";
@@ -1397,6 +1535,142 @@ function realDeps() {
   };
 }
 
+import { spawn } from "node:child_process";
+import { dirname as dirname4, join as join7 } from "node:path";
+var MAX_HANDOFF_DEPTH = 3;
+var DEPTH_ENV = "HARNESSIM_HANDOFF_DEPTH";
+var PARENT_ENV = "HARNESSIM_HANDOFF_PARENT";
+var HANDOFF_FAILED_LINE = "HarnessIM watcher: a newer plugin version is installed but its watcher failed or stopped; this watcher keeps running the old version until the session restarts.";
+async function watchWithHandoff(deps) {
+  const setTimer = deps.setTimer ?? ((fn, ms) => setInterval(fn, ms));
+  const clearTimer = deps.clearTimer ?? ((t) => clearInterval(t));
+  const failed = new Set;
+  let said = false;
+  for (;; ) {
+    if (deps.external.aborted)
+      return { outcome: "stopped", exitCode: 0 };
+    const local = new AbortController;
+    const stopOnExternal = () => local.abort();
+    deps.external.addEventListener("abort", stopOnExternal, { once: true });
+    let want;
+    const check = () => {
+      if (want !== undefined)
+        return;
+      const version = deps.superseded();
+      if (version !== undefined && !failed.has(version)) {
+        want = version;
+        local.abort();
+      }
+    };
+    check();
+    const timer = setTimer(check, deps.intervalMs);
+    try {
+      if (want === undefined)
+        await deps.run(local.signal);
+    } finally {
+      clearTimer(timer);
+      deps.external.removeEventListener("abort", stopOnExternal);
+    }
+    if (want === undefined || deps.external.aborted)
+      return { outcome: "stopped", exitCode: 0 };
+    if (deps.sessionAlive && !deps.sessionAlive())
+      return { outcome: "stopped", exitCode: 0 };
+    let result = { kind: "failed" };
+    try {
+      result = await deps.handoff(want);
+    } catch {
+      result = { kind: "failed" };
+    }
+    if (result.kind === "exit")
+      return { outcome: "handed-off", exitCode: result.code };
+    if (result.kind === "stopped")
+      return { outcome: "stopped", exitCode: 0 };
+    if (deps.external.aborted)
+      return { outcome: "stopped", exitCode: 0 };
+    if (deps.sessionAlive && !deps.sessionAlive())
+      return { outcome: "stopped", exitCode: 0 };
+    failed.add(want);
+    if (!said) {
+      said = true;
+      deps.report(HANDOFF_FAILED_LINE);
+    }
+  }
+}
+var KILL_GRACE_MS = 5000;
+function handoffDepth(env = process.env) {
+  const n = Number(env[DEPTH_ENV]);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+function relayNewerWatcher(pluginRoot, version, options) {
+  const script = join7(dirname4(pluginRoot), version, "node", "watch.mjs");
+  const spawnFn = options.spawnFn ?? spawn;
+  const argv = options.argv ?? process.argv.slice(2);
+  const env = {
+    ...options.env ?? process.env,
+    [DEPTH_ENV]: String(handoffDepth(options.env ?? process.env) + 1),
+    [PARENT_ENV]: String(process.pid)
+  };
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawnFn(options.execPath ?? process.execPath, [script, ...argv], {
+        stdio: ["ignore", "pipe", "inherit"],
+        env,
+        windowsHide: true
+      });
+    } catch {
+      resolve({ kind: "failed" });
+      return;
+    }
+    let stopping = false;
+    let settled = false;
+    let killTimer;
+    const stop = () => {
+      if (stopping)
+        return;
+      stopping = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {}
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      }, options.killGraceMs ?? KILL_GRACE_MS);
+    };
+    const finish = (result) => {
+      if (settled)
+        return;
+      settled = true;
+      clearInterval(poll);
+      if (killTimer !== undefined)
+        clearTimeout(killTimer);
+      options.external.removeEventListener("abort", stop);
+      resolve(result);
+    };
+    child.stdout?.on("data", (chunk) => options.write(chunk));
+    child.once("close", (code, signal) => {
+      if (stopping || options.external.aborted)
+        finish({ kind: "stopped" });
+      else if (code === 0 && signal === null)
+        finish({ kind: "exit", code: 0 });
+      else
+        finish({ kind: "failed" });
+    });
+    child.once("error", () => {
+      if (child.pid === undefined)
+        finish({ kind: "failed" });
+    });
+    options.external.addEventListener("abort", stop, { once: true });
+    if (options.external.aborted)
+      stop();
+    const poll = setInterval(() => {
+      if (options.sessionAlive && !options.sessionAlive())
+        stop();
+    }, options.intervalMs ?? 5000);
+  });
+}
+
 import { homedir } from "node:os";
 async function readStdin(limit = 1e6) {
   if (process.stdin.isTTY)
@@ -1462,14 +1736,7 @@ var controller = new AbortController;
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(sig, () => controller.abort());
 process.stdout.on("error", () => controller.abort());
-var pluginRoot = dirname4(dirname4(fileURLToPath(import.meta.url)));
-if (supersededBy(pluginRoot) !== undefined)
-  process.exit(0);
-var newerVersion = setInterval(() => {
-  if (supersededBy(pluginRoot) !== undefined)
-    controller.abort();
-}, 30000);
-newerVersion.unref();
+var pluginRoot = dirname5(dirname5(fileURLToPath(import.meta.url)));
 var cleanup = setTimeout(() => {
   cleanOldVersions(pluginRoot);
 }, 1e4);
@@ -1494,17 +1761,39 @@ if (deps.env.HARNESSIM_DEBUG_LOG) {
   } catch {}
 }
 var writers = monitorWriters((chunk) => process.stdout.write(chunk), () => deps.now?.() ?? Date.now());
-var result = await runLoop({
-  ...deps,
-  tier: "monitor",
-  chain,
-  sleep: abortableSleep,
-  signal: controller.signal,
-  deliver: writers.deliver,
+var claude = claudePid(deps.env, chain);
+var sessionAlive = () => claude === undefined || pidAlive(claude);
+var relayParent = Number(deps.env[PARENT_ENV]);
+if (relayParent > 0) {
+  const watchParent = setInterval(() => {
+    if (!pidAlive(relayParent))
+      controller.abort();
+  }, 2000);
+  watchParent.unref();
+}
+var result = await watchWithHandoff({
+  superseded: () => handoffDepth(deps.env) >= MAX_HANDOFF_DEPTH ? undefined : supersededBy(pluginRoot),
+  handoff: (version) => relayNewerWatcher(pluginRoot, version, {
+    write: (chunk) => process.stdout.write(chunk),
+    external: controller.signal,
+    sessionAlive
+  }),
+  sessionAlive,
   report: writers.report,
-  suppressed: (sessionId) => channelActive(deps.dataDir, sessionId, Date.now(), pidAlive),
-  ...once ? { maxTicks: 1, sleep: async () => {
-    return;
-  } } : {}
+  external: controller.signal,
+  intervalMs: Number(deps.env.HARNESSIM_HANDOFF_CHECK_MS) > 0 ? Number(deps.env.HARNESSIM_HANDOFF_CHECK_MS) : 30000,
+  run: (signal) => runLoop({
+    ...deps,
+    tier: "monitor",
+    chain,
+    sleep: abortableSleep,
+    signal,
+    deliver: writers.deliver,
+    report: writers.report,
+    suppressed: (sessionId) => channelActive(deps.dataDir, sessionId, Date.now(), pidAlive),
+    ...once ? { maxTicks: 1, sleep: async () => {
+      return;
+    } } : {}
+  })
 });
-process.exit(0);
+process.exit(result.exitCode);

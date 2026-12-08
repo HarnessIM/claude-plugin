@@ -237,11 +237,13 @@ class HttpError extends Error {
   status;
   code;
   retryAfterSeconds;
-  constructor(status, code, message, retryAfterSeconds) {
+  reason;
+  constructor(status, code, message, retryAfterSeconds, reason) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
     this.name = "HttpError";
   }
 }
@@ -429,14 +431,17 @@ class WakeClient {
       });
       if (!response.ok) {
         let code;
+        let reason;
         try {
           const body2 = await response.json();
           code = body2.error?.code;
+          reason = body2.error?.reason;
         } catch {
           code = undefined;
+          reason = undefined;
         }
         const retry = Number(response.headers.get("retry-after"));
-        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined);
+        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason);
       }
       const body = await response.json();
       if (typeof body.new !== "boolean" || body.since !== null && typeof body.since !== "string") {
@@ -509,7 +514,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.16";
+var VERSION = "0.16.19";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -644,19 +649,229 @@ function autoApproves(tool, env, home, cwd) {
   return !ownerRuleCovers(tool, home, cwd);
 }
 
-import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync as existsSync3,
+  mkdirSync,
+  readFileSync as readFileSync2,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
+import { join as join3 } from "node:path";
+var LOCK_STALE_MS = 5000;
+var LOCK_WAIT_MS = 1500;
+function sanitizeId(value) {
+  return value.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "unknown";
+}
+function sessionDir(dataDir, sessionId) {
+  return join3(dataDir, "sessions", sanitizeId(sessionId));
+}
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync2(path, "utf8"));
+  } catch {
+    return;
+  }
+}
+function writeJsonAtomic(path, value, mode = 384) {
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}
+`, { mode });
+  chmodSync(tmp, mode);
+  renameSync(tmp, path);
+}
+function busyWait(ms) {
+  const shared = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(shared, 0, 0, ms);
+}
+function withLock(dir, fn, now = Date.now) {
+  mkdirSync(dir, { recursive: true });
+  const lock = join3(dir, "state.lock");
+  const deadline = now() + LOCK_WAIT_MS;
+  for (;; ) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      try {
+        if (now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          rmdirSync(lock);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (now() > deadline)
+        throw new Error("state lock busy");
+      busyWait(15);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      rmdirSync(lock);
+    } catch {}
+  }
+}
+function loadState(dataDir, sessionId, now = new Date) {
+  const existing = readJson(join3(sessionDir(dataDir, sessionId), "state.json"));
+  if (existing && existing.sessionId === sessionId)
+    return existing;
+  const at = now.toISOString();
+  return { sessionId, createdAt: at, updatedAt: at };
+}
+function saveState(dataDir, state, now = new Date) {
+  const dir = sessionDir(dataDir, state.sessionId);
+  mkdirSync(dir, { recursive: true });
+  writeJsonAtomic(join3(dir, "state.json"), {
+    ...state,
+    updatedAt: now.toISOString()
+  });
+}
+function updateState(dataDir, sessionId, fn, now = new Date) {
+  return withLock(sessionDir(dataDir, sessionId), () => {
+    const state = loadState(dataDir, sessionId, now);
+    const result = fn(state);
+    saveState(dataDir, state, now);
+    return result;
+  });
+}
+function claimWake(dataDir, sessionId, token, answer, tier, now = new Date) {
+  return updateState(dataDir, sessionId, (state) => {
+    const wake = state.wake;
+    if (!wake || wake.token !== token)
+      return false;
+    if (wake.dead) {
+      delete wake.dead;
+      delete wake.deadAt;
+      if (state.identityLost?.via === "wake_refused")
+        delete state.identityLost;
+    }
+    const before = wake.since;
+    wake.since = answer.since;
+    const deliver = answer.new && answer.since !== before;
+    if (deliver)
+      state.lastTier = tier;
+    return deliver;
+  }, now);
+}
+function markWakeDead(dataDir, sessionId, token, now = new Date) {
+  updateState(dataDir, sessionId, (state) => {
+    if (state.wake?.token === token && !state.wake.dead) {
+      state.wake.dead = true;
+      state.wake.deadAt = now.toISOString();
+    }
+  }, now);
+}
+function forgetWakeUrl(dataDir, sessionId, token, now = new Date) {
+  updateState(dataDir, sessionId, (state) => {
+    if (state.wake?.token === token)
+      delete state.wake.url;
+  }, now);
+}
+function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
+  const root = join3(dataDir, "sessions");
+  const removed = [];
+  if (!existsSync3(root))
+    return removed;
+  for (const name of readdirSync(root)) {
+    if (name === sanitizeId(keep))
+      continue;
+    const dir = join3(root, name);
+    try {
+      const state = statSync(join3(dir, "state.json"), {
+        throwIfNoEntry: false
+      });
+      const mtime = state?.mtimeMs ?? statSync(dir).mtimeMs;
+      if (now - mtime > maxAgeMs) {
+        rmSync(dir, { recursive: true, force: true });
+        removed.push(name);
+      }
+    } catch {}
+  }
+  const pids = join3(dataDir, "by-pid");
+  if (existsSync3(pids)) {
+    for (const name of readdirSync(pids)) {
+      const file = join3(pids, name);
+      try {
+        if (now - statSync(file).mtimeMs > maxAgeMs)
+          rmSync(file, { force: true });
+      } catch {}
+    }
+  }
+  return removed;
+}
+
+var ACTIVE_GAP_MS = 1000;
+var FIRST_STEP_AFTER_MS = 10 * 60000;
+var FIRST_STEP_GAP_MS = 15000;
+var SECOND_STEP_AFTER_MS = 30 * 60000;
+var IDLE_GAP_CAP_MS = 60000;
+var IDLE_SLICE_MS = 2000;
+var NOTE_TURN_MIN_MS = 5000;
+function idleGapMs(idleForMs) {
+  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
+    return ACTIVE_GAP_MS;
+  if (idleForMs < SECOND_STEP_AFTER_MS)
+    return FIRST_STEP_GAP_MS;
+  return IDLE_GAP_CAP_MS;
+}
+async function sleepIdleGap(o) {
+  let slept = 0;
+  while (!o.signal.aborted) {
+    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
+    const left = idleGapMs(o.now() - last) - slept;
+    if (left <= 0)
+      return;
+    const step = Math.min(left, IDLE_SLICE_MS);
+    await o.sleep(step, o.signal);
+    slept += step;
+  }
+}
+function readLastTurnAt(dataDir, sessionId) {
+  try {
+    const at = loadState(dataDir, sessionId).lastTurnAt;
+    if (at === undefined)
+      return;
+    const ms = Date.parse(at);
+    return Number.isFinite(ms) ? ms : undefined;
+  } catch {
+    return;
+  }
+}
+function noteTurn(dataDir, sessionId, now = Date.now()) {
+  try {
+    const state = loadState(dataDir, sessionId);
+    if (state.wake === undefined)
+      return;
+    const last = readLastTurnAt(dataDir, sessionId);
+    if (last !== undefined && now - last < NOTE_TURN_MIN_MS && now >= last) {
+      return;
+    }
+    updateState(dataDir, sessionId, (s) => {
+      s.lastTurnAt = new Date(now).toISOString();
+    });
+  } catch {}
+}
+
+import { createHash } from "node:crypto";
+import {
+  chmodSync as chmodSync2,
   closeSync,
   fchmodSync,
   fstatSync,
-  mkdirSync,
+  mkdirSync as mkdirSync2,
   openSync,
-  readFileSync as readFileSync2,
-  writeFileSync,
+  readFileSync as readFileSync3,
+  writeFileSync as writeFileSync2,
   writeSync
 } from "node:fs";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 var DEBUG_FILE = "prompts-debug.log";
 var DEBUG_MAX_BYTES = 512 * 1024;
 var KEYS = new Set([
@@ -705,8 +920,8 @@ function dbg(deps, step, fields = {}) {
   if (!debugOn(deps.env))
     return;
   try {
-    mkdirSync(deps.dataDir, { recursive: true, mode: 448 });
-    const path = join3(deps.dataDir, DEBUG_FILE);
+    mkdirSync2(deps.dataDir, { recursive: true, mode: 448 });
+    const path = join4(deps.dataDir, DEBUG_FILE);
     const fd = openSync(path, "a", 384);
     try {
       fchmodSync(fd, 384);
@@ -724,16 +939,16 @@ function dbg(deps, step, fields = {}) {
   } catch {}
 }
 function rotate(path) {
-  const text = readFileSync2(path, "utf8");
+  const text = readFileSync3(path, "utf8");
   const tail = text.slice(Math.floor(text.length / 2));
   const cut = tail.indexOf(`
 `);
-  writeFileSync(path, cut === -1 ? "" : tail.slice(cut + 1), { mode: 384 });
-  chmodSync(path, 384);
+  writeFileSync2(path, cut === -1 ? "" : tail.slice(cut + 1), { mode: 384 });
+  chmodSync2(path, 384);
 }
 function lastDebugLines(dataDir, n) {
   try {
-    const lines = readFileSync2(join3(dataDir, DEBUG_FILE), "utf8").split(`
+    const lines = readFileSync3(join4(dataDir, DEBUG_FILE), "utf8").split(`
 `).filter((l) => l !== "");
     return n <= 0 ? [] : lines.slice(-n);
   } catch {
@@ -755,169 +970,11 @@ function formatDebugLine(raw) {
 function debugReport(dataDir, n = 50) {
   const lines = lastDebugLines(dataDir, n);
   if (lines.length === 0)
-    return `No prompt trace in ${join3(dataDir, DEBUG_FILE)}. Start Claude Code with HARNESSIM_DEBUG=prompts to record one.
+    return `No prompt trace in ${join4(dataDir, DEBUG_FILE)}. Start Claude Code with HARNESSIM_DEBUG=prompts to record one.
 `;
   return `${lines.map(formatDebugLine).join(`
 `)}
 `;
-}
-
-import {
-  chmodSync as chmodSync2,
-  existsSync as existsSync3,
-  mkdirSync as mkdirSync2,
-  readFileSync as readFileSync3,
-  readdirSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync as writeFileSync2
-} from "node:fs";
-import { join as join4 } from "node:path";
-var LOCK_STALE_MS = 5000;
-var LOCK_WAIT_MS = 1500;
-function sanitizeId(value) {
-  return value.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "unknown";
-}
-function sessionDir(dataDir, sessionId) {
-  return join4(dataDir, "sessions", sanitizeId(sessionId));
-}
-function readJson(path) {
-  try {
-    return JSON.parse(readFileSync3(path, "utf8"));
-  } catch {
-    return;
-  }
-}
-function writeJsonAtomic(path, value, mode = 384) {
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync2(tmp, `${JSON.stringify(value, null, 2)}
-`, { mode });
-  chmodSync2(tmp, mode);
-  renameSync(tmp, path);
-}
-function busyWait(ms) {
-  const shared = new Int32Array(new SharedArrayBuffer(4));
-  Atomics.wait(shared, 0, 0, ms);
-}
-function withLock(dir, fn, now = Date.now) {
-  mkdirSync2(dir, { recursive: true });
-  const lock = join4(dir, "state.lock");
-  const deadline = now() + LOCK_WAIT_MS;
-  for (;; ) {
-    try {
-      mkdirSync2(lock);
-      break;
-    } catch {
-      try {
-        if (now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          rmdirSync(lock);
-          continue;
-        }
-      } catch {
-        continue;
-      }
-      if (now() > deadline)
-        throw new Error("state lock busy");
-      busyWait(15);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try {
-      rmdirSync(lock);
-    } catch {}
-  }
-}
-function loadState(dataDir, sessionId, now = new Date) {
-  const existing = readJson(join4(sessionDir(dataDir, sessionId), "state.json"));
-  if (existing && existing.sessionId === sessionId)
-    return existing;
-  const at = now.toISOString();
-  return { sessionId, createdAt: at, updatedAt: at };
-}
-function saveState(dataDir, state, now = new Date) {
-  const dir = sessionDir(dataDir, state.sessionId);
-  mkdirSync2(dir, { recursive: true });
-  writeJsonAtomic(join4(dir, "state.json"), {
-    ...state,
-    updatedAt: now.toISOString()
-  });
-}
-function updateState(dataDir, sessionId, fn, now = new Date) {
-  return withLock(sessionDir(dataDir, sessionId), () => {
-    const state = loadState(dataDir, sessionId, now);
-    const result = fn(state);
-    saveState(dataDir, state, now);
-    return result;
-  });
-}
-function claimWake(dataDir, sessionId, token, answer, tier, now = new Date) {
-  return updateState(dataDir, sessionId, (state) => {
-    const wake = state.wake;
-    if (!wake || wake.token !== token)
-      return false;
-    if (wake.dead) {
-      delete wake.dead;
-      delete wake.deadAt;
-      if (state.identityLost?.via === "wake_refused")
-        delete state.identityLost;
-    }
-    const before = wake.since;
-    wake.since = answer.since;
-    const deliver = answer.new && answer.since !== before;
-    if (deliver)
-      state.lastTier = tier;
-    return deliver;
-  }, now);
-}
-function markWakeDead(dataDir, sessionId, token, now = new Date) {
-  updateState(dataDir, sessionId, (state) => {
-    if (state.wake?.token === token && !state.wake.dead) {
-      state.wake.dead = true;
-      state.wake.deadAt = now.toISOString();
-    }
-  }, now);
-}
-function forgetWakeUrl(dataDir, sessionId, token, now = new Date) {
-  updateState(dataDir, sessionId, (state) => {
-    if (state.wake?.token === token)
-      delete state.wake.url;
-  }, now);
-}
-function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
-  const root = join4(dataDir, "sessions");
-  const removed = [];
-  if (!existsSync3(root))
-    return removed;
-  for (const name of readdirSync(root)) {
-    if (name === sanitizeId(keep))
-      continue;
-    const dir = join4(root, name);
-    try {
-      const state = statSync(join4(dir, "state.json"), {
-        throwIfNoEntry: false
-      });
-      const mtime = state?.mtimeMs ?? statSync(dir).mtimeMs;
-      if (now - mtime > maxAgeMs) {
-        rmSync(dir, { recursive: true, force: true });
-        removed.push(name);
-      }
-    } catch {}
-  }
-  const pids = join4(dataDir, "by-pid");
-  if (existsSync3(pids)) {
-    for (const name of readdirSync(pids)) {
-      const file = join4(pids, name);
-      try {
-        if (now - statSync(file).mtimeMs > maxAgeMs)
-          rmSync(file, { force: true });
-      } catch {}
-    }
-  }
-  return removed;
 }
 
 import {
@@ -1735,8 +1792,11 @@ async function clearOpenWait(input, deps, sessionId, agent) {
 }
 async function waitingHook(input, deps, sleep = realSleep) {
   const event = input.hook_event_name;
-  if (event !== "PermissionRequest" && event !== "Notification")
+  if (event !== "PermissionRequest" && event !== "Notification") {
+    if (input.session_id && (event === "UserPromptSubmit" || event === "PostToolUse" || event === "PostToolUseFailure" || event === "Stop"))
+      noteTurn(deps.dataDir, input.session_id, deps.now?.() ?? Date.now());
     return dispatch(input, deps, sleep);
+  }
   const session = str(input.session_id) ?? "";
   let isBound = false;
   let hadRequest = event === "PermissionRequest";

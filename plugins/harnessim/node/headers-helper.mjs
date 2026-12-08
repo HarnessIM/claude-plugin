@@ -392,11 +392,13 @@ class HttpError extends Error {
   status;
   code;
   retryAfterSeconds;
-  constructor(status, code, message, retryAfterSeconds) {
+  reason;
+  constructor(status, code, message, retryAfterSeconds, reason) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
     this.name = "HttpError";
   }
 }
@@ -584,14 +586,17 @@ class WakeClient {
       });
       if (!response.ok) {
         let code;
+        let reason;
         try {
           const body2 = await response.json();
           code = body2.error?.code;
+          reason = body2.error?.reason;
         } catch {
           code = undefined;
+          reason = undefined;
         }
         const retry = Number(response.headers.get("retry-after"));
-        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined);
+        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason);
       }
       const body = await response.json();
       if (typeof body.new !== "boolean" || body.since !== null && typeof body.since !== "string") {
@@ -624,7 +629,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.16";
+var VERSION = "0.16.19";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {

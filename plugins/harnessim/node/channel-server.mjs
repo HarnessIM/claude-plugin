@@ -272,11 +272,13 @@ class HttpError extends Error {
   status;
   code;
   retryAfterSeconds;
-  constructor(status, code, message, retryAfterSeconds) {
+  reason;
+  constructor(status, code, message, retryAfterSeconds, reason) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
     this.name = "HttpError";
   }
 }
@@ -622,14 +624,17 @@ class WakeClient {
       });
       if (!response.ok) {
         let code;
+        let reason;
         try {
           const body2 = await response.json();
           code = body2.error?.code;
+          reason = body2.error?.reason;
         } catch {
           code = undefined;
+          reason = undefined;
         }
         const retry = Number(response.headers.get("retry-after"));
-        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined);
+        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason);
       }
       const body = await response.json();
       if (typeof body.new !== "boolean" || body.since !== null && typeof body.since !== "string") {
@@ -702,7 +707,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.16";
+var VERSION = "0.16.19";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -819,6 +824,14 @@ function identityLostNotice(identity) {
     return REFUSED_NOTICE;
   return `HarnessIM: this session lost its identity after a reconnect (was @${arg}). ` + `Call set_identity("${arg}") to restore live delivery.`;
 }
+function takenOverNotice(identity) {
+  const arg = rebindArgument(identity);
+  const rule = "this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask.";
+  return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
+}
+function lostNoticeOf(state) {
+  return state.identityLost?.via === "taken_over" ? takenOverNotice(state.identity) : identityLostNotice(state.identity);
+}
 function identityLostRemedy(identity) {
   const arg = rebindArgument(identity);
   return arg === undefined ? "Call set_identity to restore live delivery (run /mcp first if HarnessIM tools are missing)." : `Call set_identity("${arg}") to restore live delivery (run /mcp first if HarnessIM tools are missing).`;
@@ -844,6 +857,37 @@ function claimIdentityLost(dataDir, sessionId, via, options = {}) {
     return;
   }
 }
+function claimTakenOver(dataDir, sessionId, options = {}) {
+  const now = options.now ?? new Date;
+  try {
+    return updateState(dataDir, sessionId, (state) => {
+      if (state.identityLost?.via === "taken_over")
+        return;
+      const at = now.toISOString();
+      state.identityLost = {
+        ...state.identity ? { identity: state.identity } : {},
+        via: "taken_over",
+        at: state.identityLost?.at ?? at,
+        toldAt: at
+      };
+      return takenOverNotice(state.identity);
+    }, now);
+  } catch {
+    return;
+  }
+}
+var TAKEN_OVER_LINE = /^Identity: none — .* was taken over at /m;
+function answerSaysTakenOver(toolResponse, error) {
+  const structured = structuredCode(toolResponse);
+  if (structured !== undefined)
+    return structured.code === "identity_taken_over";
+  const text = [
+    toolText(toolResponse),
+    typeof error === "string" ? error : ""
+  ].join(`
+`);
+  return /"code"\s*:\s*"identity_taken_over"/.test(text) || TAKEN_OVER_LINE.test(text);
+}
 function answerSaysUnbound(toolResponse, error) {
   const parts = [];
   const structured = structuredCode(toolResponse);
@@ -855,6 +899,8 @@ function answerSaysUnbound(toolResponse, error) {
     parts.push(error);
   const text = parts.join(`
 `);
+  if (TAKEN_OVER_LINE.test(text))
+    return false;
   if (/^Identity: none\b/m.test(text))
     return true;
   if (!/"code"\s*:\s*"identity_required"/.test(text))
@@ -875,6 +921,15 @@ function identityLostStatus(state, probe) {
   if (lost === undefined && !(refused && state.identity))
     return null;
   const identity = lost?.identity ?? state.identity;
+  if (lost?.via === "taken_over") {
+    return {
+      summary: takenOverNotice(identity),
+      was: identity ?? null,
+      since: lost.at,
+      detected_by: "a HarnessIM tool answered that a newer session holds the name",
+      do: "Stop using this agent name and tell your person; do not bind it again unless they ask."
+    };
+  }
   return {
     summary: identityLostNotice(identity),
     was: identity ?? null,
@@ -886,6 +941,9 @@ function identityLostStatus(state, probe) {
 
 function isRefusal(error) {
   return error instanceof HttpError && (error.status === 401 || error.status === 403 || error.status === 404);
+}
+function isTakenOver(error) {
+  return error instanceof HttpError && error.status === 401 && error.reason === "identity_taken_over";
 }
 async function askWake(deps, sessionId, wake, nowMs, ask) {
   const configured = `${loadDepsConfig(deps).baseUrl}/wake`;
@@ -956,6 +1014,15 @@ async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
   try {
     answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs, signal, wait));
   } catch (error) {
+    if (isTakenOver(error)) {
+      if (!wake.dead) {
+        markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
+      }
+      const text = claimTakenOver(deps.dataDir, sessionId, {
+        now: new Date(nowMs)
+      });
+      return text === undefined ? { kind: "dead" } : { kind: "lost", text };
+    }
     if (isRefusal(error)) {
       if (wake.dead)
         return lostOrDead(deps, sessionId, nowMs);
@@ -996,6 +1063,11 @@ async function probeWake(deps, sessionId, timeoutMs) {
       ...pluginUpdate === undefined ? {} : { pluginUpdate }
     };
   } catch (error) {
+    if (isTakenOver(error)) {
+      return {
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+      };
+    }
     if (isRefusal(error)) {
       return {
         wakeToken: "refused by server — this session's identity was lost (its MCP session ended or reconnected); call set_identity"
@@ -1028,6 +1100,58 @@ function claimToolsUpdate(dataDir, sessionId, line, now = new Date) {
   } catch {
     return line;
   }
+}
+
+var ACTIVE_GAP_MS = 1000;
+var FIRST_STEP_AFTER_MS = 10 * 60000;
+var FIRST_STEP_GAP_MS = 15000;
+var SECOND_STEP_AFTER_MS = 30 * 60000;
+var IDLE_GAP_CAP_MS = 60000;
+var IDLE_SLICE_MS = 2000;
+var NOTE_TURN_MIN_MS = 5000;
+function idleGapMs(idleForMs) {
+  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
+    return ACTIVE_GAP_MS;
+  if (idleForMs < SECOND_STEP_AFTER_MS)
+    return FIRST_STEP_GAP_MS;
+  return IDLE_GAP_CAP_MS;
+}
+async function sleepIdleGap(o) {
+  let slept = 0;
+  while (!o.signal.aborted) {
+    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
+    const left = idleGapMs(o.now() - last) - slept;
+    if (left <= 0)
+      return;
+    const step = Math.min(left, IDLE_SLICE_MS);
+    await o.sleep(step, o.signal);
+    slept += step;
+  }
+}
+function readLastTurnAt(dataDir, sessionId) {
+  try {
+    const at = loadState(dataDir, sessionId).lastTurnAt;
+    if (at === undefined)
+      return;
+    const ms = Date.parse(at);
+    return Number.isFinite(ms) ? ms : undefined;
+  } catch {
+    return;
+  }
+}
+function noteTurn(dataDir, sessionId, now = Date.now()) {
+  try {
+    const state = loadState(dataDir, sessionId);
+    if (state.wake === undefined)
+      return;
+    const last = readLastTurnAt(dataDir, sessionId);
+    if (last !== undefined && now - last < NOTE_TURN_MIN_MS && now >= last) {
+      return;
+    }
+    updateState(dataDir, sessionId, (s) => {
+      s.lastTurnAt = new Date(now).toISOString();
+    });
+  } catch {}
 }
 
 import { execFileSync } from "node:child_process";
@@ -1171,7 +1295,7 @@ var REFUSED_CONFIRM_MS = 1e4;
 var SUPPRESSED_SLEEP_MS = 1e4;
 var POLL_TIMEOUT_MS = 1e4;
 var HOLD_TIMEOUT_EXTRA_MS = 15000;
-var HELD_GAP_MS = 1000;
+var HELD_GAP_MS = ACTIVE_GAP_MS;
 var DOWN_AFTER_FAILURES = 5;
 var DOWN_AFTER_MS = 180000;
 function downReason(errorClass) {
@@ -1243,6 +1367,7 @@ async function runLoop(deps) {
   let ticks = 0;
   let hold = config.holdSeconds;
   let idleMs = pollMs;
+  let activeAt = now();
   while (!deps.signal.aborted) {
     if (deps.maxTicks !== undefined && ticks >= deps.maxTicks)
       break;
@@ -1305,8 +1430,10 @@ async function runLoop(deps) {
     }
     if (outcome.kind === "lost")
       notify(outcome.text);
-    if (outcome.kind === "wake")
+    if (outcome.kind === "wake") {
+      activeAt = now();
       await deps.deliver(outcome.notice, session);
+    }
     let wait;
     if (outcome.kind === "no_token")
       wait = NO_TOKEN_SLEEP_MS;
@@ -1315,8 +1442,19 @@ async function runLoop(deps) {
     else if (outcome.kind === "dead" || outcome.kind === "lost") {
       wait = DEAD_SLEEP_MS;
     } else if (outcome.held === true) {
-      wait = HELD_GAP_MS;
       idleMs = pollMs;
+      if (outcome.kind === "wake")
+        wait = HELD_GAP_MS;
+      else {
+        await sleepIdleGap({
+          sleep: deps.sleep,
+          signal: deps.signal,
+          now,
+          lastTurnAt: () => readLastTurnAt(deps.dataDir, session.sessionId),
+          floorAt: () => activeAt
+        });
+        continue;
+      }
     } else if (outcome.kind === "wake") {
       wait = pollMs;
       idleMs = pollMs;
