@@ -727,7 +727,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.29";
+var VERSION = "0.16.31";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1282,8 +1282,10 @@ function writePointer(dataDir, pid, sessionId, source, now = new Date, startTime
   });
 }
 function processStart(pid) {
-  if (process.platform === "win32")
-    return;
+  if (process.platform === "win32") {
+    const start = windowsProcesses().get(pid)?.start;
+    return start === undefined ? undefined : `win:${start}`;
+  }
   try {
     const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -1307,11 +1309,12 @@ function processStart(pid) {
 function parseProcessTable(text) {
   const table = new Map;
   for (const line of text.split(/\r?\n/)) {
-    const m = /^(\d+),(\d+),(.+)$/.exec(line.trim());
+    const m = /^(\d+),(\d+),(.+?)(?:,(\d*))?$/.exec(line.trim());
     if (m)
       table.set(Number(m[1]), {
         ppid: Number(m[2]),
-        name: m[3].trim()
+        name: m[3].trim(),
+        ...m[4] ? { start: m[4] } : {}
       });
   }
   return table;
@@ -1336,7 +1339,7 @@ function windowsProcesses() {
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$_.Name }"
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CreationDate.Ticks }"
     ], {
       encoding: "utf8",
       timeout: 4000,
@@ -1391,6 +1394,8 @@ function claudePid(env, chain, nameOf = processName) {
     return fromEnv;
   for (const pid of chain) {
     const name = nameOf(pid)?.toLowerCase();
+    if (name === "powershell.exe" || name === "pwsh.exe")
+      continue;
     if (name === undefined || !SHIM_NAMES.has(name))
       return pid;
   }

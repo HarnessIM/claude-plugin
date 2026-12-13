@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { createHash as createHash2, randomBytes, randomUUID } from "node:crypto";
-import { existsSync as existsSync4, mkdirSync as mkdirSync4, readdirSync as readdirSync2, rmSync as rmSync2 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync4, readdirSync as readdirSync3, rmSync as rmSync2 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, isAbsolute, join as join6, relative, resolve, sep } from "node:path";
 
@@ -523,7 +523,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.29";
+var VERSION = "0.16.31";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -555,7 +555,7 @@ async function withDeadline(ms, fallback, run) {
   }
 }
 
-import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { existsSync as existsSync2, readdirSync, readFileSync } from "node:fs";
 import { join as join2 } from "node:path";
 var OWN_SERVERS = [
   "mcp__plugin_harnessim_im__",
@@ -616,7 +616,29 @@ function ruleList(settings, key) {
   const list = perms[key];
   return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
 }
-function settingsPaths(home, cwd) {
+function managedDir(platform) {
+  if (platform === "win32")
+    return "C:\\Program Files\\ClaudeCode";
+  if (platform === "darwin")
+    return "/Library/Application Support/ClaudeCode";
+  return "/etc/claude-code";
+}
+function managedPaths(dir) {
+  const dropIns = join2(dir, "managed-settings.d");
+  const paths = [join2(dir, "managed-settings.json")];
+  if (!existsSync2(dropIns))
+    return paths;
+  try {
+    for (const name of readdirSync(dropIns)) {
+      if (name.endsWith(".json") && !name.startsWith("."))
+        paths.push(join2(dropIns, name));
+    }
+  } catch {
+    paths.push(dropIns);
+  }
+  return paths;
+}
+function settingsPaths(home, cwd, platform = process.platform) {
   return [
     ...home === undefined ? [] : [
       join2(home, ".claude", "settings.json"),
@@ -624,7 +646,7 @@ function settingsPaths(home, cwd) {
     ],
     join2(cwd, ".claude", "settings.json"),
     join2(cwd, ".claude", "settings.local.json"),
-    "/etc/claude-code/managed-settings.json"
+    ...managedPaths(managedDir(platform))
   ];
 }
 function ownerRuleCovers(tool, home, cwd) {
@@ -663,7 +685,7 @@ import {
   existsSync as existsSync3,
   mkdirSync,
   readFileSync as readFileSync2,
-  readdirSync,
+  readdirSync as readdirSync2,
   renameSync,
   rmdirSync,
   rmSync,
@@ -795,7 +817,7 @@ function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
   const removed = [];
   if (!existsSync3(root))
     return removed;
-  for (const name of readdirSync(root)) {
+  for (const name of readdirSync2(root)) {
     if (name === sanitizeId(keep))
       continue;
     const dir = join3(root, name);
@@ -812,7 +834,7 @@ function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
   }
   const pids = join3(dataDir, "by-pid");
   if (existsSync3(pids)) {
-    for (const name of readdirSync(pids)) {
+    for (const name of readdirSync2(pids)) {
       const file = join3(pids, name);
       try {
         if (now - statSync(file).mtimeMs > maxAgeMs)

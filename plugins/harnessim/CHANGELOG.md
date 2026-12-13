@@ -4,6 +4,16 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.31
+
+- On Windows without Git Bash, a wake watcher run through PowerShell now follows Claude Code rather than that PowerShell, so it can tell when Claude Code has ended.
+
+## 0.16.30
+
+- On Windows, a `/clear` keeps the session's agent name and wake, as on Linux and macOS.
+- On Windows and macOS, the ask and deny rules in your organization's managed settings now stop the auto-approve of HarnessIM's tools.
+- On Windows, a HarnessIM server added by hand for one project is found.
+
 ## 0.16.29
 
 - The hooks and the wake watcher start Node.js directly instead of going through `sh`, so on Windows the hooks no longer need Git for Windows. Claude Code may still need it to run the wake watcher.
