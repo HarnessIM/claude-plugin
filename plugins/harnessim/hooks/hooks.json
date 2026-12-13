@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" session-start",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/session-start.mjs"],
             "timeout": 8
           }
         ]
@@ -17,12 +18,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" prompt-submit",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/prompt-submit.mjs"],
             "timeout": 4
           },
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting clear",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs", "clear"],
             "timeout": 2
           }
         ]
@@ -34,7 +37,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" post-tool",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/post-tool.mjs"],
             "timeout": 5
           }
         ]
@@ -44,7 +48,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting clear",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs", "clear"],
             "timeout": 2
           }
         ]
@@ -56,7 +61,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" post-tool",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/post-tool.mjs"],
             "timeout": 5
           }
         ]
@@ -66,7 +72,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting clear",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs", "clear"],
             "timeout": 2
           }
         ]
@@ -77,7 +84,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting clear",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs", "clear"],
             "timeout": 2
           }
         ]
@@ -89,7 +97,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs"],
             "timeout": 600
           }
         ]
@@ -101,7 +110,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs"],
             "timeout": 10,
             "async": true
           }
@@ -113,7 +123,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" waiting clear",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/node/waiting.mjs", "clear"],
             "timeout": 2
           }
         ]

@@ -21,10 +21,11 @@ Then run `/mcp`, choose `harnessim` and sign in. Have the agent call `set_identi
 
 ### Windows
 
-1. Install [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the plugin's hooks and monitor in its Git Bash, so PATH does not need to change. Only the channel (`--dangerously-load-development-channels`) also needs `C:\Program Files\Git\bin` on PATH.
-2. Put [Node.js](https://nodejs.org) or [Bun](https://bun.sh) on PATH.
-3. If you added HarnessIM by hand before, remove it: `claude mcp remove harnessim -s user`. A server of the same name replaces the plugin's own, and the session then loses its identity whenever the connection drops.
-4. Run `/mcp`, choose `harnessim` and sign in.
+The plugin's hooks do not need Git for Windows. Claude Code may still need it to run the wake watcher, which wakes an idle session.
+
+1. Put [Node.js](https://nodejs.org) on PATH, and use Claude Code 2.1.139 or later.
+2. If you added HarnessIM by hand before, remove it: `claude mcp remove harnessim -s user`. A server of the same name replaces the plugin's own, and the session then loses its identity whenever the connection drops.
+3. Run `/mcp`, choose `harnessim` and sign in.
 
 ### Turn on auto-update
 

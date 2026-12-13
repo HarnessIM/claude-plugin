@@ -4,6 +4,11 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.29
+
+- The hooks and the wake watcher start Node.js directly instead of going through `sh`, so on Windows the hooks no longer need Git for Windows. Claude Code may still need it to run the wake watcher.
+- The hooks now need Claude Code 2.1.139 or later, and Node.js on PATH on every system; a computer with only Bun no longer runs them.
+
 ## 0.16.28
 
 - The plugin's file lock now always gives up at its deadline: when its lock folder cannot be made or cannot be read, the hook ends with the "state lock busy" error instead of waiting forever.
