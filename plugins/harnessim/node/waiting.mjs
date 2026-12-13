@@ -238,12 +238,14 @@ class HttpError extends Error {
   code;
   retryAfterSeconds;
   reason;
-  constructor(status, code, message, retryAfterSeconds, reason) {
+  apiEnvelope;
+  constructor(status, code, message, retryAfterSeconds, reason, apiEnvelope) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
     this.reason = reason;
+    this.apiEnvelope = apiEnvelope;
     this.name = "HttpError";
   }
 }
@@ -432,16 +434,23 @@ class WakeClient {
       if (!response.ok) {
         let code;
         let reason;
+        let apiEnvelope = false;
         try {
-          const body = await response.json();
-          code = body.error?.code;
-          reason = body.error?.reason;
+          const jsonType = (response.headers.get("content-type") ?? "").toLowerCase().includes("json");
+          const body = jsonType ? await response.json() : null;
+          const parsed = body?.error;
+          if (parsed !== null && typeof parsed === "object" && typeof parsed.code === "string") {
+            apiEnvelope = true;
+            code = parsed.code;
+            reason = typeof parsed.reason === "string" ? parsed.reason : undefined;
+          }
         } catch {
+          apiEnvelope = false;
           code = undefined;
           reason = undefined;
         }
         const retry = Number(response.headers.get("retry-after"));
-        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason);
+        throw new HttpError(response.status, code, `HTTP ${response.status}${code ? ` ${code}` : ""}`, Number.isFinite(retry) && retry > 0 ? retry : undefined, reason, apiEnvelope);
       }
       const body = await response.json();
       if (typeof body.new !== "boolean" || body.since !== null && typeof body.since !== "string") {
@@ -514,7 +523,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.23";
+var VERSION = "0.16.24";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {

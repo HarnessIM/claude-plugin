@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.24
+
+- A refused wake (a 401, 403 or 404 answer) ends the wake token only when the answer carries the API's own error body; an error page from in front of the API is retried.
+
 ## 0.16.23
 
 - A session whose agent name a newer session took no longer asks the server to
