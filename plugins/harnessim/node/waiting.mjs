@@ -374,9 +374,7 @@ function parseWaiting(value) {
       continue;
     const entry = raw;
     const kind = entry["kind"];
-    const n = count(entry["count"]);
-    if (typeof kind !== "string" || n === 0)
-      continue;
+    const n = count(entry["count"]) || 1;
     const channels = Array.isArray(entry["channels"]) ? entry["channels"].filter((name) => typeof name === "string").slice(0, 3) : [];
     const from = Array.isArray(entry["from"]) ? entry["from"].flatMap((sender) => {
       if (!sender || typeof sender !== "object")
@@ -389,9 +387,11 @@ function parseWaiting(value) {
         }
       ] : [];
     }).slice(0, 3) : [];
+    const released = Math.min(count(entry["released"]), n);
     parsed.push({
-      kind: kind.slice(0, 32),
+      kind: typeof kind === "string" ? kind.slice(0, 32) : "item",
       count: n,
+      ...released > 0 ? { released } : {},
       channels,
       more_channels: count(entry["more_channels"]),
       from,
@@ -433,9 +433,9 @@ class WakeClient {
         let code;
         let reason;
         try {
-          const body2 = await response.json();
-          code = body2.error?.code;
-          reason = body2.error?.reason;
+          const body = await response.json();
+          code = body.error?.code;
+          reason = body.error?.reason;
         } catch {
           code = undefined;
           reason = undefined;
@@ -514,7 +514,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.19";
+var VERSION = "0.16.23";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1171,8 +1171,8 @@ function writeWaiting(dataDir, sessionId, file, agent) {
   mkdirSync4(waitingDir(dataDir), { recursive: true, mode: 448 });
   writeJsonAtomic(waitingPath(dataDir, sessionId, agent), file);
 }
-function waitingUrl(deps, wakeUrl2) {
-  const base = wakeUrl2 ?? `${loadDepsConfig(deps).baseUrl}/wake`;
+function waitingUrl(deps, wakeUrl) {
+  const base = wakeUrl ?? `${loadDepsConfig(deps).baseUrl}/wake`;
   return `${base.replace(/\/+$/, "")}/waiting`;
 }
 function waitingRequest(deps, wake, body) {
@@ -1234,8 +1234,8 @@ async function sendFor(deps, sessionId, body, budgetMs, agent) {
   const answer = await response.json().catch(() => ({}));
   return answer !== null && typeof answer === "object" ? answer : {};
 }
-function decisionUrl(deps, wakeUrl2, request, nonce) {
-  const base = wakeUrl2 ?? `${loadDepsConfig(deps).baseUrl}/wake`;
+function decisionUrl(deps, wakeUrl, request, nonce) {
+  const base = wakeUrl ?? `${loadDepsConfig(deps).baseUrl}/wake`;
   return `${base.replace(/\/+$/, "")}/decision?request=${encodeURIComponent(request)}&nonce=${encodeURIComponent(nonce)}`;
 }
 var STATES = [
@@ -1306,7 +1306,7 @@ var bound = (deps, sessionId) => {
   return wake !== undefined && wake.dead !== true;
 };
 var nowIso = (deps) => new Date(deps.now?.() ?? Date.now()).toISOString();
-var realSleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
+var realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function answerWaitSeconds(deps) {
   const raw = deps.env.HARNESSIM_ANSWER_WAIT_S;
   if (raw === undefined || raw.trim() === "")
@@ -1725,17 +1725,17 @@ async function clearWaiting(input, deps) {
   const event = input.hook_event_name;
   const agentId = safeAgent(input.agent_id);
   const slots = event === "UserPromptSubmit" ? isTypedPrompt(input) ? [undefined] : [] : event === "SubagentStop" && agentId === undefined ? [] : [agentId];
-  const open2 = slots.filter((agent) => existsSync4(waitingPath(deps.dataDir, sessionId, agent)));
-  if (open2.length === 0)
+  const open = slots.filter((agent) => existsSync4(waitingPath(deps.dataDir, sessionId, agent)));
+  if (open.length === 0)
     return "";
   dbg(deps, "clear", {
     event,
     session: sessionId.slice(0, 64),
     tool: safeTool(input.tool_name),
     agent: agentId === undefined ? "main" : "subagent",
-    outcome: `open_${open2.length}`
+    outcome: `open_${open.length}`
   });
-  const first = readWaiting(deps.dataDir, sessionId, open2[0]);
+  const first = readWaiting(deps.dataDir, sessionId, open[0]);
   const live = traceOf(deps);
   const own = (live === undefined || live.logged === true) && event !== undefined ? {
     event,
@@ -1750,7 +1750,7 @@ async function clearWaiting(input, deps) {
   if (own !== undefined)
     startTrace(deps, own);
   try {
-    for (const agent of open2)
+    for (const agent of open)
       await clearOpenWait(input, deps, sessionId, agent);
     return "";
   } finally {
@@ -1961,7 +1961,11 @@ var CHANNEL_EVENT_KINDS = [
   "thread_reply",
   "broadcast",
   "reminder",
-  "question"
+  "question",
+  "reaction",
+  "ticket",
+  "task",
+  "page"
 ];
 
 async function readStdin(limit = 1e6) {

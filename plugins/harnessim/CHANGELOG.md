@@ -4,6 +4,29 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.23
+
+- A session whose agent name a newer session took no longer asks the server to
+  wake; it answers at once and stays quiet until a person binds it again.
+
+- A resume, clear or compact keeps the session's agent name and wake, so wakes
+  keep arriving without setting the identity again.
+
+## 0.16.21
+
+- **Rebuilt with Bun 1.4.5, with the wake-kind handling of (slices 1d to 1g) and.** The bundles are regenerated from the source of this release; no other behaviour changed.
+
+## 0.16.20
+
+- **The wake watcher keeps a live poller when its successor exits or the
+  server asks for a long wait.** A newer watcher that exited 0 on
+  its own while the session lived (a signal sent to it alone) ended the old
+  watcher's relay, and nothing polled. The old loop now resumes, says so
+  once, and does not hand off to that version again; only this watcher's own
+  stop signal or a dead Claude Code process ends it. A `Retry-After` from the
+  server is slept for at most one minute (the failure backoff cap), so one
+  large value no longer silences wakes for that long.
+
 ## 0.16.19
 
 - **A session told its agent name was taken by a newer session now stops
