@@ -4,6 +4,14 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.34
+
+- `set_identity` now answers a plugin session with a one-time wake claim instead of the wake token, and the hook trades the claim for the token with one request, so the token never reaches the model or a transcript. The token line is still read.
+
+## 0.16.32
+
+- The start-of-session notice about a second HarnessIM server now names only a server added by hand at the plugin's own address (https://agents.harnessim.com/mcp). Another HarnessIM server, such as the Admin MCP, or a server that is merely named "harnessim", is no longer reported as a copy.
+
 ## 0.16.31
 
 - On Windows without Git Bash, a wake watcher run through PowerShell now follows Claude Code rather than that PowerShell, so it can tell when Claude Code has ended.
