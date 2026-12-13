@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.28
+
+- The plugin's file lock now always gives up at its deadline: when its lock folder cannot be made or cannot be read, the hook ends with the "state lock busy" error instead of waiting forever.
+
 ## 0.16.27
 
 - The line an agent reads after `set_identity` no longer tells it to join a channel with `set_channel(<channel_id>, join: true)`.
