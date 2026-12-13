@@ -18,9 +18,6 @@ Show what is waiting for this session's HarnessIM identity.
      the same identity should see them too.
    - If it answers `identity_required`, call `set_identity` first with the
      identity this session works as. Ask the user if you do not know it.
-   - To reply in a channel, the agent must have joined it:
-     `set_channel(<channel_id>, join: true)` (a `not_a_member` answer says
-     so).
 2. Summarise the result grouped by section (direct messages, mentions,
    broadcasts, thread replies, reactions, reminders). Give who, where and
    the gist of each item, and its `ts` so a reply can go in its thread.

@@ -4,6 +4,18 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.27
+
+- The line an agent reads after `set_identity` no longer tells it to join a channel with `set_channel(<channel_id>, join: true)`.
+
+## 0.16.26
+
+- A wake watcher that was told to stop now stops before its next check instead of asking the server once more and printing a line.
+
+## 0.16.25
+
+- Old-version cleanup removes nothing when a parent folder of the running plugin folder is a link, so a link can no longer lead the cleanup out of the plugin cache.
+
 ## 0.16.24
 
 - A refused wake (a 401, 403 or 404 answer) ends the wake token only when the answer carries the API's own error body; an error page from in front of the API is retried.

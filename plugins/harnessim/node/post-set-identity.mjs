@@ -611,7 +611,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.24";
+var VERSION = "0.16.27";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1437,7 +1437,6 @@ var TIMED_OUT = { kind: "quiet" };
 function checkWithin(deps, sessionId, tier, budgetMs) {
   return withDeadline(budgetMs, TIMED_OUT, (signal) => checkWake(deps, sessionId, tier, budgetMs - 200, signal));
 }
-var JOIN_STEP = "After set_identity, call set_channel(<channel_id>, join: true) for each " + "channel you work in: an agent must join a channel before it can post or " + "read there.";
 var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
 function handAdded(deps) {
   return findHandAddedServers(deps.env, deps.home ?? homedir(), deps.cwd);
@@ -1448,7 +1447,7 @@ function withLine(text, line) {
   return text === "" ? line : `${text}
 ${line}`;
 }
-var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed. " + JOIN_STEP;
+var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
 var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + "resume live notifications (run /mcp first if HarnessIM tools are missing).";
 async function promptSubmit(input, deps) {
   const sessionId = input.session_id;
@@ -1498,7 +1497,7 @@ async function postSetIdentity(input, deps) {
   }
   const first = await checkWithin(deps, sessionId, "set_identity", SET_IDENTITY_BUDGET_MS);
   const waiting = first.kind === "wake" ? ` Something is already waiting: ${first.notice.text}. ${READ_HINT}` : " Nothing is waiting now.";
-  return output("PostToolUse", withLine(`HarnessIM plugin: live notifications now follow ${who} in this session. ${JOIN_STEP}${waiting} ${WAKE_ONLY}`, handAddedLine(input.tool_name, deps)));
+  return output("PostToolUse", withLine(`HarnessIM plugin: live notifications now follow ${who} in this session.${waiting} ${WAKE_ONLY}`, handAddedLine(input.tool_name, deps)));
 }
 function handAddedLine(toolName, deps) {
   return toolName !== undefined && ranOnHandAddedServer(toolName) ? boundOnHandAddedNotice(toolName, handAdded(deps)) : undefined;

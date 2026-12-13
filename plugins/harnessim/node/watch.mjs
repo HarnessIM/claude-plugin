@@ -609,7 +609,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.24";
+var VERSION = "0.16.27";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1413,6 +1413,8 @@ async function runLoop(deps) {
     ticks += 1;
     const session = resolveSessionId(deps.env, deps.dataDir, deps.chain);
     deps.onTick?.(session);
+    if (deps.signal.aborted)
+      break;
     if (deps.suppressed?.(session.sessionId)) {
       await deps.sleep(SUPPRESSED_SLEEP_MS, deps.signal);
       continue;
@@ -1675,6 +1677,8 @@ function realDeps() {
         if (!st.isDirectory() || st.isSymbolicLink())
           return false;
         const parentReal = realpathSync(dirname3(path));
+        if (parentReal !== dirname3(path))
+          return false;
         return realpathSync(path) === join6(parentReal, basename2(path)) && !path.includes(`${sep2}..${sep2}`);
       } catch {
         return false;
