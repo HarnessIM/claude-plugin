@@ -100,7 +100,7 @@ function wakeNoticeText(identity, waiting) {
   }
   return `HarnessIM for ${who}: ${summary.text} - call check_notifications`;
 }
-var REFUSED_NOTICE = "HarnessIM live delivery stopped: the wake token was refused (the HarnessIM " + "session ended). Run /mcp if HarnessIM tools are missing, then call set_identity.";
+var REFUSED_NOTICE = "HarnessIM live delivery stopped: the wake token was refused (the HarnessIM " + "session ended). Reconnect the HarnessIM MCP server if HarnessIM tools are missing, then call set_identity.";
 function downNotice(reason) {
   return `HarnessIM live delivery is down (${oneLine(reason, 80)}); call check_notifications manually until it recovers`;
 }
@@ -727,7 +727,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.34";
+var VERSION = "0.16.35";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -830,6 +830,34 @@ function identityFromSetIdentity(toolInput, toolResponse) {
   return { id: match[2] ?? "", name };
 }
 
+var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
+var RECONNECT_FIRST = "reconnect the HarnessIM MCP server first if HarnessIM tools are missing";
+var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + `resume live notifications (${RECONNECT_FIRST}).`;
+var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
+function noWakeTokenNotice(who) {
+  return `HarnessIM plugin: the server handed back no wake token for ${who}, so live notifications are off in this session.`;
+}
+function boundNotice(who, waiting = "") {
+  return `HarnessIM plugin: live notifications now follow ${who} in this session.${waiting} ${WAKE_ONLY}`;
+}
+var TWO_SERVERS_HEAD = "HarnessIM plugin: a HarnessIM MCP server was also added by hand, so this session has two. Ask the user to remove it and keep the plugin's: ";
+var TWO_SERVERS_TAIL = ". With both, every HarnessIM tool loads twice, or the plugin's server is dropped and the session loses its identity on a reconnect.";
+function twoServersNotice(items) {
+  return `${TWO_SERVERS_HEAD}${items.join("; ")}${TWO_SERVERS_TAIL}`;
+}
+function shownName(name) {
+  return name.replace(/[^A-Za-z0-9_. -]/g, "?").slice(0, 64);
+}
+function removeByName(tool, name, scope) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$/.test(name))
+    return `delete "${shownName(name)}" from the file that adds it (${scope} scope; its name is unsafe in a command)`;
+  const word = name.includes(" ") ? `"${name}"` : name;
+  return `${tool} mcp remove ${word} -s ${scope}`;
+}
+function boundOnHandAddedText(server, remove) {
+  return `HarnessIM plugin: set_identity ran on a HarnessIM server added by hand ("${server}"), not the plugin's. ` + `Ask the user to remove it and keep the plugin's: ${remove}.`;
+}
+
 var REVIVE_WINDOW_MS = 10 * 60000;
 function rebindArgument(identity) {
   const value = identity?.name ?? identity?.id;
@@ -854,7 +882,7 @@ function lostNoticeOf(state) {
 }
 function identityLostRemedy(identity) {
   const arg = rebindArgument(identity);
-  return arg === undefined ? "Call set_identity to restore live delivery (run /mcp first if HarnessIM tools are missing)." : `Call set_identity("${arg}") to restore live delivery (run /mcp first if HarnessIM tools are missing).`;
+  return arg === undefined ? `Call set_identity to restore live delivery (${RECONNECT_FIRST}).` : `Call set_identity("${arg}") to restore live delivery (${RECONNECT_FIRST}).`;
 }
 function claimIdentityLost(dataDir, sessionId, via, options = {}) {
   const now = options.now ?? new Date;

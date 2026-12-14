@@ -559,7 +559,7 @@ function wakeNoticeText(identity, waiting) {
   }
   return `HarnessIM for ${who}: ${summary.text} - call check_notifications`;
 }
-var REFUSED_NOTICE = "HarnessIM live delivery stopped: the wake token was refused (the HarnessIM " + "session ended). Run /mcp if HarnessIM tools are missing, then call set_identity.";
+var REFUSED_NOTICE = "HarnessIM live delivery stopped: the wake token was refused (the HarnessIM " + "session ended). Reconnect the HarnessIM MCP server if HarnessIM tools are missing, then call set_identity.";
 function downNotice(reason) {
   return `HarnessIM live delivery is down (${oneLine(reason, 80)}); call check_notifications manually until it recovers`;
 }
@@ -695,7 +695,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.34";
+var VERSION = "0.16.35";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
