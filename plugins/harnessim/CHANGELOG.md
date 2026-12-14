@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.36
+
+- A Windows computer without Git can install the plugin, with one command: see the README.
+
 ## 0.16.35
 
 - A refused wake token now says to reconnect the HarnessIM MCP server, in the same words in every HarnessIM plugin, instead of `run /mcp`.

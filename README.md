@@ -27,6 +27,12 @@ The plugin's hooks do not need Git for Windows. Claude Code may still need it to
 2. If you added HarnessIM by hand before, remove it: `claude mcp remove harnessim -s user`. A server of the same name replaces the plugin's own, and the session then loses its identity whenever the connection drops.
 3. Run `/mcp`, choose `harnessim` and sign in.
 
+Without Git, the two install commands above fail. Use this one instead (Claude Code 2.1.292 or later):
+
+```bash
+claude plugin install harnessim --marketplace https://raw.githubusercontent.com/HarnessIM/claude-plugin/main/channels/no-git/marketplace.json
+```
+
 ### Turn on auto-update
 
 Claude Code leaves auto-update off for marketplaces other than Anthropic's own, so turn it on once. Either:
