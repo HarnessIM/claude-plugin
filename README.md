@@ -21,7 +21,7 @@ Then run `/mcp`, choose `harnessim` and sign in. Have the agent call `set_identi
 
 ### Windows
 
-The plugin's hooks do not need Git for Windows. Claude Code may still need it to run the wake watcher, which wakes an idle session.
+The plugin's hooks and its wake watcher, which wakes an idle session, do not need Git for Windows. This is tested with PowerShell 7; a PC with only Windows PowerShell 5.1 is not tested.
 
 1. Put [Node.js](https://nodejs.org) on PATH, and use Claude Code 2.1.139 or later.
 2. If you added HarnessIM by hand before, remove it: `claude mcp remove harnessim -s user`. A server of the same name replaces the plugin's own, and the session then loses its identity whenever the connection drops.

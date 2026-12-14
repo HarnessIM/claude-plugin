@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.38
+
+- The README no longer says the wake watcher may not start on Windows without Git: it does, tested with PowerShell 7. No code change.
+
 ## 0.16.37
 
 - On Windows, a hook no longer crashes Node as it ends (`UV_HANDLE_CLOSING`): it finishes its work and lets the process end by itself instead of forcing the exit while a connection is still closing.
