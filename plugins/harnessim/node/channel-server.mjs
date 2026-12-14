@@ -735,7 +735,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.39";
+var VERSION = "0.16.40";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1069,241 +1069,8 @@ function notePreviousSession(dataDir, sessionId, previous, source, now = new Dat
   }, now);
 }
 
-function isRefusal(error) {
-  return error instanceof HttpError && error.apiEnvelope === true && (error.status === 401 || error.status === 403 || error.status === 404);
-}
-function isTakenOver(error) {
-  return error instanceof HttpError && error.status === 401 && error.reason === "identity_taken_over";
-}
-async function askWake(deps, sessionId, wake, nowMs, ask) {
-  const configured = `${loadDepsConfig(deps).baseUrl}/wake`;
-  const url = wake.url ?? configured;
-  try {
-    return await ask(url);
-  } catch (error) {
-    if (!(error instanceof HttpError && error.status === 404) || url === configured)
-      throw error;
-    forgetWakeUrl(deps.dataDir, sessionId, wake.token, new Date(nowMs));
-    return ask(configured);
-  }
-}
-function lostOrDead(deps, sessionId, nowMs) {
-  const text = claimIdentityLost(deps.dataDir, sessionId, "wake_refused", {
-    now: new Date(nowMs)
-  });
-  return text === undefined ? { kind: "dead" } : { kind: "lost", text };
-}
-var OK_STAMP_MS = 60000;
-function noteWakeAnswered(deps, sessionId, tier, nowMs) {
-  try {
-    const now = new Date(nowMs);
-    const live = loadState(deps.dataDir, sessionId, now).live;
-    const failing = live !== undefined && (live.failures > 0 || live.downSince !== undefined);
-    const stamped = Date.parse(live?.okAt ?? "");
-    if (!failing && nowMs - stamped < OK_STAMP_MS)
-      return;
-    updateState(deps.dataDir, sessionId, (state) => {
-      const next = state.live ?? { failures: 0 };
-      if (next.failures > 0 || next.downSince !== undefined) {
-        next.recoveredAt = now.toISOString();
-      }
-      next.failures = 0;
-      delete next.failingSince;
-      delete next.downSince;
-      next.okAt = now.toISOString();
-      next.okTier = tier;
-      state.live = next;
-    }, now);
-  } catch {}
-}
-function withoutChannelCovered(waiting) {
-  if (waiting === undefined || waiting.kinds.length === 0)
-    return waiting;
-  const kinds = waiting.kinds.flatMap((entry) => {
-    if (!CHANNEL_EVENT_KINDS.includes(entry.kind))
-      return [entry];
-    return entry.released === undefined ? [] : [{ ...entry, count: entry.released }];
-  });
-  if (kinds.length === 0)
-    return null;
-  if (kinds.length === waiting.kinds.length && kinds.every((entry, at) => entry === waiting.kinds[at])) {
-    return waiting;
-  }
-  return {
-    total: kinds.reduce((sum, entry) => sum + entry.count, 0),
-    kinds
-  };
-}
-async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
-  const at = new Date(deps.now?.() ?? Date.now());
-  let state = loadState(deps.dataDir, sessionId, at);
-  if (!state.wake) {
-    const envSession = deps.env.CLAUDE_CODE_SESSION_ID?.trim();
-    const recovered = recoverBinding(deps.dataDir, sessionId, envSession ? [envSession] : [], at);
-    if (recovered.kind === "lost")
-      return { kind: "lost", text: recovered.text };
-    if (recovered.kind === "recovered")
-      state = loadState(deps.dataDir, sessionId, at);
-  }
-  const wake = state.wake;
-  if (!wake)
-    return { kind: "no_token" };
-  if (state.identityLost?.via === "taken_over")
-    return { kind: "dead" };
-  const nowMs = deps.now?.() ?? Date.now();
-  if (wake.dead) {
-    const deadMs = Date.parse(wake.deadAt ?? "");
-    if (!(nowMs - deadMs <= REVIVE_WINDOW_MS))
-      return lostOrDead(deps, sessionId, nowMs);
-  }
-  let answer;
-  try {
-    answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs, signal, wait));
-  } catch (error) {
-    if (isTakenOver(error)) {
-      if (!wake.dead) {
-        markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
-      }
-      const text = claimTakenOver(deps.dataDir, sessionId, {
-        now: new Date(nowMs)
-      });
-      return text === undefined ? { kind: "dead" } : { kind: "lost", text };
-    }
-    if (isRefusal(error)) {
-      if (wake.dead)
-        return lostOrDead(deps, sessionId, nowMs);
-      markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
-      return { kind: "refused" };
-    }
-    throw error;
-  }
-  noteWakeAnswered(deps, sessionId, tier, nowMs);
-  const held = answer.held === true ? { held: true } : {};
-  const toolsLine = answer.toolsUpdate === undefined ? undefined : claimToolsUpdate(deps.dataDir, sessionId, answer.toolsUpdate, new Date(nowMs));
-  const tools = toolsLine === undefined ? {} : { toolsUpdate: toolsLine };
-  if (!claimWake(deps.dataDir, sessionId, wake.token, { new: answer.new, since: answer.since }, tier)) {
-    return { kind: "quiet", ...held, ...tools };
-  }
-  const waiting = deps.channelEvents?.() === true ? withoutChannelCovered(answer.waiting) : answer.waiting;
-  if (waiting === null)
-    return { kind: "quiet", ...held, ...tools };
-  return {
-    kind: "wake",
-    notice: wakeNotice(state.identity, waiting),
-    ...held,
-    ...tools
-  };
-}
-async function probeWake(deps, sessionId, timeoutMs) {
-  const envSession = deps.env.CLAUDE_CODE_SESSION_ID?.trim();
-  recoverBinding(deps.dataDir, sessionId, envSession ? [envSession] : [], new Date, false);
-  const wake = loadState(deps.dataDir, sessionId).wake;
-  if (!wake)
-    return { wakeToken: "none (call set_identity)" };
-  const nowMs = deps.now?.() ?? Date.now();
-  try {
-    const answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs));
-    const now = new Date(nowMs);
-    noteWakeAnswered(deps, sessionId, "live_status", nowMs);
-    const pluginUpdate = answer.pluginUpdate === undefined ? undefined : claimPluginUpdate(deps.dataDir, sessionId, answer.pluginUpdate, now);
-    return {
-      wakeToken: `active (confirmed ${now.toISOString()})`,
-      ...pluginUpdate === undefined ? {} : { pluginUpdate }
-    };
-  } catch (error) {
-    if (isTakenOver(error)) {
-      return {
-        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
-      };
-    }
-    if (isRefusal(error)) {
-      return {
-        wakeToken: "refused by server — this session's identity was lost (its MCP session ended or reconnected); call set_identity"
-      };
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    return { wakeToken: `unverified (${classifyError(error)}: ${detail})` };
-  }
-}
-function claimPluginUpdate(dataDir, sessionId, line, now = new Date) {
-  try {
-    return updateState(dataDir, sessionId, (state) => {
-      if (state.pluginUpdateToldAt !== undefined)
-        return;
-      state.pluginUpdateToldAt = now.toISOString();
-      return line;
-    }, now);
-  } catch {
-    return line;
-  }
-}
-function claimToolsUpdate(dataDir, sessionId, line, now = new Date) {
-  try {
-    return updateState(dataDir, sessionId, (state) => {
-      if (state.toolsUpdateToldAt !== undefined)
-        return;
-      state.toolsUpdateToldAt = now.toISOString();
-      return line;
-    }, now);
-  } catch {
-    return line;
-  }
-}
-
-var ACTIVE_GAP_MS = 1000;
-var FIRST_STEP_AFTER_MS = 10 * 60000;
-var FIRST_STEP_GAP_MS = 15000;
-var SECOND_STEP_AFTER_MS = 30 * 60000;
-var IDLE_GAP_CAP_MS = 60000;
-var IDLE_SLICE_MS = 2000;
-var NOTE_TURN_MIN_MS = 5000;
-function idleGapMs(idleForMs) {
-  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
-    return ACTIVE_GAP_MS;
-  if (idleForMs < SECOND_STEP_AFTER_MS)
-    return FIRST_STEP_GAP_MS;
-  return IDLE_GAP_CAP_MS;
-}
-async function sleepIdleGap(o) {
-  let slept = 0;
-  while (!o.signal.aborted) {
-    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
-    const left = idleGapMs(o.now() - last) - slept;
-    if (left <= 0)
-      return;
-    const step = Math.min(left, IDLE_SLICE_MS);
-    await o.sleep(step, o.signal);
-    slept += step;
-  }
-}
-function readLastTurnAt(dataDir, sessionId) {
-  try {
-    const at = loadState(dataDir, sessionId).lastTurnAt;
-    if (at === undefined)
-      return;
-    const ms = Date.parse(at);
-    return Number.isFinite(ms) ? ms : undefined;
-  } catch {
-    return;
-  }
-}
-function noteTurn(dataDir, sessionId, now = Date.now()) {
-  try {
-    const state = loadState(dataDir, sessionId);
-    if (state.wake === undefined)
-      return;
-    const last = readLastTurnAt(dataDir, sessionId);
-    if (last !== undefined && now - last < NOTE_TURN_MIN_MS && now >= last) {
-      return;
-    }
-    updateState(dataDir, sessionId, (s) => {
-      s.lastTurnAt = new Date(now).toISOString();
-    });
-  } catch {}
-}
-
 import { execFileSync } from "node:child_process";
-import { mkdirSync as mkdirSync3, readFileSync as readFileSync2 } from "node:fs";
+import { mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync2 } from "node:fs";
 import { join as join5 } from "node:path";
 function pointerPath(dataDir, pid) {
   return join5(dataDir, "by-pid", `${pid}.json`);
@@ -1446,10 +1213,19 @@ function ancestors(start, depth = 6, parent = parentPid) {
   }
   return out;
 }
-function claudePid(env, chain, nameOf = processName) {
-  const fromEnv = Number(env.CLAUDE_PID);
-  if (Number.isFinite(fromEnv) && fromEnv > 1)
-    return fromEnv;
+function isClaudeProcess(pid) {
+  if (process.platform === "win32")
+    return processName(pid)?.toLowerCase() === "claude.exe";
+  const argv = processArgv(pid);
+  const base = (arg) => (arg ?? "").split(/[\\/]/).pop()?.replace(/\.(exe|js|mjs)$/, "") ?? "";
+  if (base(argv[0]) === "claude")
+    return true;
+  return (base(argv[0]) === "node" || base(argv[0]) === "bun") && /[\\/]claude-code[\\/]/.test(argv[1] ?? "");
+}
+function claudePid(_env, chain, nameOf = processName, isClaude = isClaudeProcess) {
+  const known = chain.find((pid) => isClaude(pid));
+  if (known !== undefined)
+    return known;
   for (const pid of chain) {
     const name = nameOf(pid)?.toLowerCase();
     if (name === "powershell.exe" || name === "pwsh.exe")
@@ -1459,13 +1235,17 @@ function claudePid(env, chain, nameOf = processName) {
   }
   return chain[0];
 }
-function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
-  const envPid = Number(env.CLAUDE_PID);
-  const candidates = Number.isFinite(envPid) && envPid > 1 ? [envPid, ...chain] : [...chain];
-  for (const pid of candidates) {
+function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p), startOf = processStart, isClaude = isClaudeProcess) {
+  for (const pid of chain) {
     const pointer = read(pointerPath(dataDir, pid));
-    if (pointer?.sessionId)
-      return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
+    if (pointer?.sessionId) {
+      const start = startOf(pid);
+      if (start !== undefined && pointer.startTime === start)
+        return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
+      break;
+    }
+    if (isClaude(pid))
+      break;
   }
   const fromEnv = env.CLAUDE_CODE_SESSION_ID?.trim();
   const pid = claudePid(env, chain);
@@ -1480,6 +1260,26 @@ function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
     how: "synthetic",
     ...pid ? { claudePid: pid } : {}
   };
+}
+function sessionHeldByLiveProcess(dataDir, sessionId, startOf = processStart, alive = pidAlive, read = (p) => readJson(p)) {
+  let names;
+  try {
+    names = readdirSync2(join5(dataDir, "by-pid"));
+  } catch {
+    return false;
+  }
+  for (const name of names) {
+    const pid = Number(name.replace(/\.json$/, ""));
+    if (!Number.isInteger(pid) || pid <= 1)
+      continue;
+    const pointer = read(pointerPath(dataDir, pid));
+    if (pointer?.sessionId !== sessionId)
+      continue;
+    const start = startOf(pid);
+    if (start !== undefined && pointer.startTime === start && alive(pid))
+      return true;
+  }
+  return false;
 }
 function pidAlive(pid) {
   try {
@@ -1507,6 +1307,243 @@ function runPs(pid) {
     encoding: "utf8",
     timeout: 1000
   });
+}
+
+function isRefusal(error) {
+  return error instanceof HttpError && error.apiEnvelope === true && (error.status === 401 || error.status === 403 || error.status === 404);
+}
+function isTakenOver(error) {
+  return error instanceof HttpError && error.status === 401 && error.reason === "identity_taken_over";
+}
+async function askWake(deps, sessionId, wake, nowMs, ask) {
+  const configured = `${loadDepsConfig(deps).baseUrl}/wake`;
+  const url = wake.url ?? configured;
+  try {
+    return await ask(url);
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 404) || url === configured)
+      throw error;
+    forgetWakeUrl(deps.dataDir, sessionId, wake.token, new Date(nowMs));
+    return ask(configured);
+  }
+}
+function lostOrDead(deps, sessionId, nowMs) {
+  const text = claimIdentityLost(deps.dataDir, sessionId, "wake_refused", {
+    now: new Date(nowMs)
+  });
+  return text === undefined ? { kind: "dead" } : { kind: "lost", text };
+}
+var OK_STAMP_MS = 60000;
+function noteWakeAnswered(deps, sessionId, tier, nowMs) {
+  try {
+    const now = new Date(nowMs);
+    const live = loadState(deps.dataDir, sessionId, now).live;
+    const failing = live !== undefined && (live.failures > 0 || live.downSince !== undefined);
+    const stamped = Date.parse(live?.okAt ?? "");
+    if (!failing && nowMs - stamped < OK_STAMP_MS)
+      return;
+    updateState(deps.dataDir, sessionId, (state) => {
+      const next = state.live ?? { failures: 0 };
+      if (next.failures > 0 || next.downSince !== undefined) {
+        next.recoveredAt = now.toISOString();
+      }
+      next.failures = 0;
+      delete next.failingSince;
+      delete next.downSince;
+      next.okAt = now.toISOString();
+      next.okTier = tier;
+      state.live = next;
+    }, now);
+  } catch {}
+}
+function withoutChannelCovered(waiting) {
+  if (waiting === undefined || waiting.kinds.length === 0)
+    return waiting;
+  const kinds = waiting.kinds.flatMap((entry) => {
+    if (!CHANNEL_EVENT_KINDS.includes(entry.kind))
+      return [entry];
+    return entry.released === undefined ? [] : [{ ...entry, count: entry.released }];
+  });
+  if (kinds.length === 0)
+    return null;
+  if (kinds.length === waiting.kinds.length && kinds.every((entry, at) => entry === waiting.kinds[at])) {
+    return waiting;
+  }
+  return {
+    total: kinds.reduce((sum, entry) => sum + entry.count, 0),
+    kinds
+  };
+}
+function envCandidates(deps) {
+  const envSession = deps.env.CLAUDE_CODE_SESSION_ID?.trim();
+  if (!envSession)
+    return [];
+  return sessionHeldByLiveProcess(deps.dataDir, envSession, deps.pidStart) ? [] : [envSession];
+}
+async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
+  const at = new Date(deps.now?.() ?? Date.now());
+  let state = loadState(deps.dataDir, sessionId, at);
+  if (!state.wake) {
+    const recovered = recoverBinding(deps.dataDir, sessionId, envCandidates(deps), at);
+    if (recovered.kind === "lost")
+      return { kind: "lost", text: recovered.text };
+    if (recovered.kind === "recovered")
+      state = loadState(deps.dataDir, sessionId, at);
+  }
+  const wake = state.wake;
+  if (!wake)
+    return { kind: "no_token" };
+  if (state.identityLost?.via === "taken_over")
+    return { kind: "dead" };
+  const nowMs = deps.now?.() ?? Date.now();
+  if (wake.dead) {
+    const deadMs = Date.parse(wake.deadAt ?? "");
+    if (!(nowMs - deadMs <= REVIVE_WINDOW_MS))
+      return lostOrDead(deps, sessionId, nowMs);
+  }
+  let answer;
+  try {
+    answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs, signal, wait));
+  } catch (error) {
+    if (isTakenOver(error)) {
+      if (!wake.dead) {
+        markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
+      }
+      const text = claimTakenOver(deps.dataDir, sessionId, {
+        now: new Date(nowMs)
+      });
+      return text === undefined ? { kind: "dead" } : { kind: "lost", text };
+    }
+    if (isRefusal(error)) {
+      if (wake.dead)
+        return lostOrDead(deps, sessionId, nowMs);
+      markWakeDead(deps.dataDir, sessionId, wake.token, new Date(nowMs));
+      return { kind: "refused" };
+    }
+    throw error;
+  }
+  noteWakeAnswered(deps, sessionId, tier, nowMs);
+  const held = answer.held === true ? { held: true } : {};
+  const toolsLine = answer.toolsUpdate === undefined ? undefined : claimToolsUpdate(deps.dataDir, sessionId, answer.toolsUpdate, new Date(nowMs));
+  const tools = toolsLine === undefined ? {} : { toolsUpdate: toolsLine };
+  if (!claimWake(deps.dataDir, sessionId, wake.token, { new: answer.new, since: answer.since }, tier)) {
+    return { kind: "quiet", ...held, ...tools };
+  }
+  const waiting = deps.channelEvents?.() === true ? withoutChannelCovered(answer.waiting) : answer.waiting;
+  if (waiting === null)
+    return { kind: "quiet", ...held, ...tools };
+  return {
+    kind: "wake",
+    notice: wakeNotice(state.identity, waiting),
+    ...held,
+    ...tools
+  };
+}
+async function probeWake(deps, sessionId, timeoutMs) {
+  recoverBinding(deps.dataDir, sessionId, envCandidates(deps), new Date, false);
+  const wake = loadState(deps.dataDir, sessionId).wake;
+  if (!wake)
+    return { wakeToken: "none (call set_identity)" };
+  const nowMs = deps.now?.() ?? Date.now();
+  try {
+    const answer = await askWake(deps, sessionId, wake, nowMs, (url) => wakeClient(deps).check(url, wake.token, wake.since, timeoutMs));
+    const now = new Date(nowMs);
+    noteWakeAnswered(deps, sessionId, "live_status", nowMs);
+    const pluginUpdate = answer.pluginUpdate === undefined ? undefined : claimPluginUpdate(deps.dataDir, sessionId, answer.pluginUpdate, now);
+    return {
+      wakeToken: `active (confirmed ${now.toISOString()})`,
+      ...pluginUpdate === undefined ? {} : { pluginUpdate }
+    };
+  } catch (error) {
+    if (isTakenOver(error)) {
+      return {
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+      };
+    }
+    if (isRefusal(error)) {
+      return {
+        wakeToken: "refused by server — this session's identity was lost (its MCP session ended or reconnected); call set_identity"
+      };
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    return { wakeToken: `unverified (${classifyError(error)}: ${detail})` };
+  }
+}
+function claimPluginUpdate(dataDir, sessionId, line, now = new Date) {
+  try {
+    return updateState(dataDir, sessionId, (state) => {
+      if (state.pluginUpdateToldAt !== undefined)
+        return;
+      state.pluginUpdateToldAt = now.toISOString();
+      return line;
+    }, now);
+  } catch {
+    return line;
+  }
+}
+function claimToolsUpdate(dataDir, sessionId, line, now = new Date) {
+  try {
+    return updateState(dataDir, sessionId, (state) => {
+      if (state.toolsUpdateToldAt !== undefined)
+        return;
+      state.toolsUpdateToldAt = now.toISOString();
+      return line;
+    }, now);
+  } catch {
+    return line;
+  }
+}
+
+var ACTIVE_GAP_MS = 1000;
+var FIRST_STEP_AFTER_MS = 10 * 60000;
+var FIRST_STEP_GAP_MS = 15000;
+var SECOND_STEP_AFTER_MS = 30 * 60000;
+var IDLE_GAP_CAP_MS = 60000;
+var IDLE_SLICE_MS = 2000;
+var NOTE_TURN_MIN_MS = 5000;
+function idleGapMs(idleForMs) {
+  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
+    return ACTIVE_GAP_MS;
+  if (idleForMs < SECOND_STEP_AFTER_MS)
+    return FIRST_STEP_GAP_MS;
+  return IDLE_GAP_CAP_MS;
+}
+async function sleepIdleGap(o) {
+  let slept = 0;
+  while (!o.signal.aborted) {
+    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
+    const left = idleGapMs(o.now() - last) - slept;
+    if (left <= 0)
+      return;
+    const step = Math.min(left, IDLE_SLICE_MS);
+    await o.sleep(step, o.signal);
+    slept += step;
+  }
+}
+function readLastTurnAt(dataDir, sessionId) {
+  try {
+    const at = loadState(dataDir, sessionId).lastTurnAt;
+    if (at === undefined)
+      return;
+    const ms = Date.parse(at);
+    return Number.isFinite(ms) ? ms : undefined;
+  } catch {
+    return;
+  }
+}
+function noteTurn(dataDir, sessionId, now = Date.now()) {
+  try {
+    const state = loadState(dataDir, sessionId);
+    if (state.wake === undefined)
+      return;
+    const last = readLastTurnAt(dataDir, sessionId);
+    if (last !== undefined && now - last < NOTE_TURN_MIN_MS && now >= last) {
+      return;
+    }
+    updateState(dataDir, sessionId, (s) => {
+      s.lastTurnAt = new Date(now).toISOString();
+    });
+  } catch {}
 }
 
 var NO_TOKEN_SLEEP_MS = 5000;
@@ -1592,7 +1629,7 @@ async function runLoop(deps) {
     if (deps.maxTicks !== undefined && ticks >= deps.maxTicks)
       break;
     ticks += 1;
-    const session = resolveSessionId(deps.env, deps.dataDir, deps.chain);
+    const session = resolveSessionId(deps.env, deps.dataDir, deps.chain, undefined, deps.pidStart);
     deps.onTick?.(session);
     if (deps.signal.aborted)
       break;

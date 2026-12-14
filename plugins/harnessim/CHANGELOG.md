@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.40
+
+- Two Claude Code sessions that share one plugin data folder no longer read each other's session. The channel server, the wake watcher and the connection headers find their own session from their own Claude Code process only, and follow its pointer only when the process start time matches; a `CLAUDE_PID` inherited from a parent Claude Code is ignored, and an ancestor Claude Code's pointer is never used. Each SessionStart writes one pointer, under its own Claude Code pid, with the start time. A session that is still held by another running Claude Code is never adopted from the environment. Fixes a second session starting already bound to the first one's identity, and the identity of one session flipping to the other.
+
 ## 0.16.39
 
 - On a busy Windows PC the hooks are no longer stopped before they finish (`UserPromptSubmit hook... timed out after 2s`): their time limits are longer. A hook that finishes quickly takes no longer than before.

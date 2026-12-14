@@ -43,7 +43,7 @@ function resolveDataDir(env, argv, home) {
 }
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "node:fs";
+import { mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync2 } from "node:fs";
 import { join as join3 } from "node:path";
 
 import {
@@ -352,10 +352,19 @@ function ancestors(start, depth = 6, parent = parentPid) {
   }
   return out;
 }
-function claudePid(env, chain, nameOf = processName) {
-  const fromEnv = Number(env.CLAUDE_PID);
-  if (Number.isFinite(fromEnv) && fromEnv > 1)
-    return fromEnv;
+function isClaudeProcess(pid) {
+  if (process.platform === "win32")
+    return processName(pid)?.toLowerCase() === "claude.exe";
+  const argv = processArgv(pid);
+  const base = (arg) => (arg ?? "").split(/[\\/]/).pop()?.replace(/\.(exe|js|mjs)$/, "") ?? "";
+  if (base(argv[0]) === "claude")
+    return true;
+  return (base(argv[0]) === "node" || base(argv[0]) === "bun") && /[\\/]claude-code[\\/]/.test(argv[1] ?? "");
+}
+function claudePid(_env, chain, nameOf = processName, isClaude = isClaudeProcess) {
+  const known = chain.find((pid) => isClaude(pid));
+  if (known !== undefined)
+    return known;
   for (const pid of chain) {
     const name = nameOf(pid)?.toLowerCase();
     if (name === "powershell.exe" || name === "pwsh.exe")
@@ -365,13 +374,17 @@ function claudePid(env, chain, nameOf = processName) {
   }
   return chain[0];
 }
-function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
-  const envPid = Number(env.CLAUDE_PID);
-  const candidates = Number.isFinite(envPid) && envPid > 1 ? [envPid, ...chain] : [...chain];
-  for (const pid of candidates) {
+function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p), startOf = processStart, isClaude = isClaudeProcess) {
+  for (const pid of chain) {
     const pointer = read(pointerPath(dataDir, pid));
-    if (pointer?.sessionId)
-      return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
+    if (pointer?.sessionId) {
+      const start = startOf(pid);
+      if (start !== undefined && pointer.startTime === start)
+        return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
+      break;
+    }
+    if (isClaude(pid))
+      break;
   }
   const fromEnv = env.CLAUDE_CODE_SESSION_ID?.trim();
   const pid = claudePid(env, chain);
@@ -386,6 +399,26 @@ function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
     how: "synthetic",
     ...pid ? { claudePid: pid } : {}
   };
+}
+function sessionHeldByLiveProcess(dataDir, sessionId, startOf = processStart, alive = pidAlive, read = (p) => readJson(p)) {
+  let names;
+  try {
+    names = readdirSync2(join3(dataDir, "by-pid"));
+  } catch {
+    return false;
+  }
+  for (const name of names) {
+    const pid = Number(name.replace(/\.json$/, ""));
+    if (!Number.isInteger(pid) || pid <= 1)
+      continue;
+    const pointer = read(pointerPath(dataDir, pid));
+    if (pointer?.sessionId !== sessionId)
+      continue;
+    const start = startOf(pid);
+    if (start !== undefined && pointer.startTime === start && alive(pid))
+      return true;
+  }
+  return false;
 }
 function pidAlive(pid) {
   try {
@@ -413,6 +446,21 @@ function runPs(pid) {
     encoding: "utf8",
     timeout: 1000
   });
+}
+
+var TOKEN = /^wt_[A-Za-z0-9._-]+$/;
+var SESSION = /^[A-Za-z0-9._:-]{1,128}$/;
+var CLAUDE_SESSION_HEADER = "X-HarnessIM-Claude-Session";
+var WAKE_HEADER = "X-HarnessIM-Wake";
+function sessionHeaders(env, dataDir, chain, startOf, isClaude) {
+  const session = resolveSessionId(env, dataDir, chain, undefined, startOf, isClaude);
+  const headers = {};
+  if (session.how !== "synthetic" && SESSION.test(session.sessionId))
+    headers[CLAUDE_SESSION_HEADER] = session.sessionId;
+  const token = loadState(dataDir, session.sessionId).wake?.token;
+  if (typeof token === "string" && TOKEN.test(token))
+    headers[WAKE_HEADER] = token;
+  return headers;
 }
 
 var DEFAULT_BACKOFF = {
@@ -717,7 +765,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.39";
+var VERSION = "0.16.40";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -984,21 +1032,15 @@ function clientHeaders(dataDir, d = realDeps()) {
   return out;
 }
 
-var TOKEN = /^wt_[A-Za-z0-9._-]+$/;
-var SESSION = /^[A-Za-z0-9._:-]{1,128}$/;
-var CLAUDE_SESSION_HEADER = "X-HarnessIM-Claude-Session";
 var versionOnly = JSON.stringify({ [PLUGIN_HEADER]: VERSION });
 var out;
 try {
   const env = process.env;
   const dataDir = resolveDataDir(env, process.argv.slice(2), homedir());
-  const session = resolveSessionId(env, dataDir, ancestors(process.ppid));
-  const headers = { [PLUGIN_HEADER]: VERSION };
-  if (session.how !== "synthetic" && SESSION.test(session.sessionId))
-    headers[CLAUDE_SESSION_HEADER] = session.sessionId;
-  const token = loadState(dataDir, session.sessionId).wake?.token;
-  if (typeof token === "string" && TOKEN.test(token))
-    headers["X-HarnessIM-Wake"] = token;
+  const headers = {
+    [PLUGIN_HEADER]: VERSION,
+    ...sessionHeaders(env, dataDir, ancestors(process.ppid))
+  };
   Object.assign(headers, clientHeaders(dataDir));
   out = JSON.stringify(headers);
 } catch {
