@@ -619,7 +619,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.36";
+var VERSION = "0.16.37";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1598,6 +1598,15 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
 }
 
 import { homedir as homedir2 } from "node:os";
+
+var EXIT_GRACE_MS = 500;
+var ignore = () => {};
+function exitCleanly(code = 0, graceMs = EXIT_GRACE_MS) {
+  process.stdout.on("error", ignore);
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), graceMs).unref();
+}
+
 async function readStdin(limit = 1e6) {
   if (process.stdin.isTTY)
     return "";
@@ -1639,7 +1648,7 @@ async function runHook(fn) {
   if (out)
     process.stdout.write(`${out}
 `);
-  process.exit(0);
+  exitCleanly(0);
 }
 
 await runHook(async () => {

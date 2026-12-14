@@ -616,7 +616,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.36";
+var VERSION = "0.16.37";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1565,6 +1565,14 @@ import { appendFileSync } from "node:fs";
 import { dirname as dirname5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
+var EXIT_GRACE_MS = 500;
+var ignore = () => {};
+function exitCleanly(code = 0, graceMs = EXIT_GRACE_MS) {
+  process.stdout.on("error", ignore);
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), graceMs).unref();
+}
+
 import { readdirSync as readdirSync2 } from "node:fs";
 import { basename, dirname as dirname2, sep } from "node:path";
 var SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -1905,7 +1913,7 @@ async function runHook(fn) {
   if (out)
     process.stdout.write(`${out}
 `);
-  process.exit(0);
+  exitCleanly(0);
 }
 
 function isoSecond(nowMs) {
@@ -1988,4 +1996,4 @@ var result = await watchWithHandoff({
     } } : {}
   })
 });
-process.exit(result.exitCode);
+exitCleanly(result.exitCode);

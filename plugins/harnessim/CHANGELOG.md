@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.37
+
+- On Windows, a hook no longer crashes Node as it ends (`UV_HANDLE_CLOSING`): it finishes its work and lets the process end by itself instead of forcing the exit while a connection is still closing.
+
 ## 0.16.36
 
 - A Windows computer without Git can install the plugin, with one command: see the README.

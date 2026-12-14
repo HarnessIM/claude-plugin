@@ -216,6 +216,14 @@ class ChannelServer {
   }
 }
 
+var EXIT_GRACE_MS = 500;
+var ignore = () => {};
+function exitCleanly(code = 0, graceMs = EXIT_GRACE_MS) {
+  process.stdout.on("error", ignore);
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), graceMs).unref();
+}
+
 var DEFAULT_BACKOFF = {
   baseMs: 1000,
   maxMs: 60000,
@@ -727,7 +735,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.36";
+var VERSION = "0.16.37";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1714,7 +1722,7 @@ async function runHook(fn) {
   if (out)
     process.stdout.write(`${out}
 `);
-  process.exit(0);
+  exitCleanly(0);
 }
 
 var deps = depsFromProcess();
@@ -1839,5 +1847,5 @@ rl.on("line", (line) => {
 });
 rl.on("close", () => {
   controller.abort();
-  Promise.allSettled([...pending]).then(() => process.exit(0));
+  Promise.allSettled([...pending]).then(() => exitCleanly(0));
 });
