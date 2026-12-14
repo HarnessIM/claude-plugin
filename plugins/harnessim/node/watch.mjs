@@ -616,7 +616,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.16.38";
+var VERSION = "0.16.39";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1237,6 +1237,28 @@ function parseProcessTable(text) {
   return table;
 }
 var winTable;
+function listProcessesSlowly() {
+  if (process.platform !== "win32" || winTable)
+    return;
+  const shell = powershellPath(process.env);
+  if (shell === undefined)
+    return;
+  try {
+    winTable = parseProcessTable(execFileSync(shell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CreationDate.Ticks }"
+    ], {
+      encoding: "utf8",
+      timeout: 15000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"]
+    }));
+  } catch {
+    winTable = new Map;
+  }
+}
 function powershellPath(env) {
   const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
   if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
@@ -1942,6 +1964,7 @@ var cleanup = setTimeout(() => {
 }, 1e4);
 cleanup.unref();
 var once = process.argv.includes("--once");
+listProcessesSlowly();
 var chain = ancestors(process.ppid);
 if (deps.env.HARNESSIM_DEBUG_LOG) {
   try {

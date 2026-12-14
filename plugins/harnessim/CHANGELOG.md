@@ -4,6 +4,11 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.16.39
+
+- On a busy Windows PC the hooks are no longer stopped before they finish (`UserPromptSubmit hook... timed out after 2s`): their time limits are longer. A hook that finishes quickly takes no longer than before.
+- On a busy Windows PC the channel server and the wake watcher wait up to 15 s for the process list, so they find the session and follow `/clear` and resume.
+
 ## 0.16.38
 
 - The README no longer says the wake watcher may not start on Windows without Git: it does, tested with PowerShell 7. No code change.
