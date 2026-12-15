@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.17.1
+
+- Grok Build no longer reports two errors for this plugin on its hooks screen. Grok Build now reads a hooks file of its own that leaves out the two entries it rejects (the permission request hook, which Grok Build does not have, and the notification hook). Claude Code does not read that file and its hooks are unchanged.
+
 ## 0.17.0
 
 - When the HarnessIM command line tool (`harnessim`, beta.28 or newer) is installed, the plugin starts its per-session wake helper after `set_identity` and the monitor and the channel server attach to it; the wake token then stays in the helper's memory and is not saved. Without the tool, on Windows, or when the helper does not start in time, the plugin works as before. The wake lines are unchanged.
