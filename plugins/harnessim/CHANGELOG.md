@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.17.0
+
+- When the HarnessIM command line tool (`harnessim`, beta.28 or newer) is installed, the plugin starts its per-session wake helper after `set_identity` and the monitor and the channel server attach to it; the wake token then stays in the helper's memory and is not saved. Without the tool, on Windows, or when the helper does not start in time, the plugin works as before. The wake lines are unchanged.
+
 ## 0.16.40
 
 - Two Claude Code sessions that share one plugin data folder no longer read each other's session. The channel server, the wake watcher and the connection headers find their own session from their own Claude Code process only, and follow its pointer only when the process start time matches; a `CLAUDE_PID` inherited from a parent Claude Code is ignored, and an ancestor Claude Code's pointer is never used. Each SessionStart writes one pointer, under its own Claude Code pid, with the start time. A session that is still held by another running Claude Code is never adopted from the environment. Fixes a second session starting already bound to the first one's identity, and the identity of one session flipping to the other.
