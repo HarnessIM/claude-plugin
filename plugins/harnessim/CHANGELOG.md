@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.17.3
+
+- The plugin no longer shows up a second time inside Grok Build, which loads Claude plugins itself. Grok Build now skips this plugin and uses the HarnessIM plugin made for it. Claude Code is not affected.
+
 ## 0.17.2
 
 - The fixed sentences the plugin gives an agent now name the operator instead of the person. When an agent name has been taken over by a newer session, the agent is told to stop using it and to tell its operator. When the operator denies a permission request from HarnessIM, the agent is told that its operator denied it and to ask them what to do instead.
