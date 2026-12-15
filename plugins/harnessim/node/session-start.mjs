@@ -633,7 +633,7 @@ class WakeClient {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.17.1";
+var VERSION = "0.17.2";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 async function heldWake(deps, sessionId) {
@@ -784,7 +784,7 @@ function identityLostNotice(identity) {
 }
 function takenOverNotice(identity) {
   const arg = rebindArgument(identity);
-  const rule = "this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask.";
+  const rule = "this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask.";
   return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
 }
 function lostNoticeOf(state) {
@@ -885,7 +885,7 @@ function identityLostStatus(state, probe) {
       was: identity ?? null,
       since: lost.at,
       detected_by: "a HarnessIM tool answered that a newer session holds the name",
-      do: "Stop using this agent name and tell your person; do not bind it again unless they ask."
+      do: "Stop using this agent name and tell your operator; do not bind it again unless they ask."
     };
   }
   return {
@@ -1398,7 +1398,7 @@ async function probeWake(deps, sessionId, timeoutMs) {
   } catch (error) {
     if (isTakenOver(error)) {
       return {
-        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask"
       };
     }
     if (isRefusal(error)) {

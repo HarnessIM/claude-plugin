@@ -523,7 +523,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.17.1";
+var VERSION = "0.17.2";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 async function heldWake(deps, sessionId) {
@@ -1338,7 +1338,7 @@ function decisionOutput(decision, stored, rule) {
       hookEventName: "PermissionRequest",
       decision: decision === "allow_once" ? { behavior: "allow" } : {
         behavior: "deny",
-        message: "Your person denied this from HarnessIM. Do not retry it; ask them what to do instead."
+        message: "Your operator denied this from HarnessIM. Do not retry it; ask them what to do instead."
       }
     }
   });
@@ -2144,7 +2144,7 @@ function identityLostNotice(identity) {
 }
 function takenOverNotice(identity) {
   const arg = rebindArgument(identity);
-  const rule = "this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask.";
+  const rule = "this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask.";
   return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
 }
 function lostNoticeOf(state) {
@@ -2245,7 +2245,7 @@ function identityLostStatus(state, probe) {
       was: identity ?? null,
       since: lost.at,
       detected_by: "a HarnessIM tool answered that a newer session holds the name",
-      do: "Stop using this agent name and tell your person; do not bind it again unless they ask."
+      do: "Stop using this agent name and tell your operator; do not bind it again unless they ask."
     };
   }
   return {
@@ -2758,7 +2758,7 @@ async function probeWake(deps, sessionId, timeoutMs) {
   } catch (error) {
     if (isTakenOver(error)) {
       return {
-        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask"
       };
     }
     if (isRefusal(error)) {
@@ -3772,7 +3772,7 @@ async function probeViaHelper(deps, wake, sessionId) {
   } catch (error) {
     if (error instanceof HttpError && error.status === 401 && error.reason === "identity_taken_over")
       return {
-        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask"
+        wakeToken: "refused by server — this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask"
       };
     if (isRefusal2(error))
       return {
