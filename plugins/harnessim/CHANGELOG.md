@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.17.6
+
+- The monitor and the channel server poll nothing until someone has typed in their Claude Code process (the prompt hook and `set_identity` note it); a clear or compact keeps the note. On a resume the session start says the operator's first message starts the wake.
+
 ## 0.17.5
 
 - On Windows the plugin now uses the `harnessim` program's wake helper as it does on Mac and Linux, and starts no listening loop of its own there. It finds `harnessim.exe`, reads the helper's process start time fresh, and asks the helper's local endpoint. The start time is read with `Get-Process` through PowerShell's absolute path and kept eight hours in a small file under `%LOCALAPPDATA%`; a kept start that disagrees with the one the helper recorded is read again once, so a helper whose pid was reused is not missed, and an endpoint outside the user's own profile is not trusted. With no program, an old one, a refusal or no answer, the monitor's and the channel server's loop does not run, no claim is redeemed and no token is saved, and the session is told once per hook: messages will not wake this session, and the operator should install or update the HarnessIM CLI. The monitor still relays the helper's lines. Mac and Linux are unchanged and keep their own loop as the fallback.

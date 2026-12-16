@@ -616,7 +616,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.17.5";
+var VERSION = "0.17.6";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 async function heldWake(deps, sessionId) {
@@ -724,6 +724,7 @@ function identityFromSetIdentity(toolInput, toolResponse) {
 }
 
 var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
+var RESUME_WAKE = "HarnessIM: this session was resumed, so its wake starts after the operator's first message.";
 var RECONNECT_FIRST = "reconnect the HarnessIM MCP server first if HarnessIM tools are missing";
 var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + `resume live notifications (${RECONNECT_FIRST}).`;
 var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
@@ -1657,6 +1658,7 @@ var NO_TOKEN_SLEEP_MS = 5000;
 var DEAD_SLEEP_MS = 30000;
 var REFUSED_CONFIRM_MS = 1e4;
 var SUPPRESSED_SLEEP_MS = 1e4;
+var AWAIT_TYPED_SLEEP_MS = 1000;
 var POLL_TIMEOUT_MS = 1e4;
 var HOLD_TIMEOUT_EXTRA_MS = 15000;
 var HELD_GAP_MS = ACTIVE_GAP_MS;
@@ -1742,6 +1744,10 @@ async function runLoop(deps) {
     deps.onTick?.(session);
     if (deps.signal.aborted)
       break;
+    if (deps.awaitTyped?.()) {
+      await deps.sleep(AWAIT_TYPED_SLEEP_MS, deps.signal);
+      continue;
+    }
     if (deps.suppressed?.(session.sessionId)) {
       await deps.sleep(SUPPRESSED_SLEEP_MS, deps.signal);
       continue;
@@ -2024,8 +2030,64 @@ function realDeps() {
   };
 }
 
+import { mkdirSync as mkdirSync5, readdirSync as readdirSync5, statSync as statSync2, unlinkSync as unlinkSync2 } from "node:fs";
+import { join as join7 } from "node:path";
+var TYPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+function provenClaudePid(chain, isClaude = isClaudeProcess) {
+  return chain.find((pid) => isClaude(pid));
+}
+function typedPath(dataDir, pid) {
+  return join7(dataDir, "typed", `${pid}.json`);
+}
+function prune(dataDir, now) {
+  try {
+    const dir = join7(dataDir, "typed");
+    for (const name of readdirSync5(dir)) {
+      const file = join7(dir, name);
+      if (/^\d+\.json$/.test(name) && now - statSync2(file).mtimeMs > TYPED_KEEP_MS)
+        unlinkSync2(file);
+    }
+  } catch {}
+}
+function noteTyped(dataDir, pid, now = Date.now(), startOf = processStart, platform = process.platform) {
+  if (pid === undefined || !ownLoopAllowed(platform))
+    return;
+  try {
+    const startTime = startOf(pid);
+    const kept = readJson(typedPath(dataDir, pid));
+    if (kept?.pid === pid && kept.startTime === startTime && now - Date.parse(kept.at) < TYPED_KEEP_MS / 7)
+      return;
+    mkdirSync5(join7(dataDir, "typed"), { recursive: true });
+    writeJsonAtomic(typedPath(dataDir, pid), {
+      pid,
+      ...startTime === undefined ? {} : { startTime },
+      at: new Date(now).toISOString()
+    });
+    prune(dataDir, now);
+  } catch {}
+}
+function hasTyped(dataDir, pid, startTime) {
+  if (pid === undefined)
+    return false;
+  const kept = readJson(typedPath(dataDir, pid));
+  if (kept?.pid !== pid)
+    return false;
+  return kept.startTime === undefined || startTime === undefined || kept.startTime === startTime;
+}
+function awaitingFirstMessage(dataDir, pid, startTime, platform = process.platform) {
+  if (pid === undefined || !ownLoopAllowed(platform))
+    return false;
+  return !hasTyped(dataDir, pid, startTime);
+}
+function resumedAndUntyped(dataDir, _env, chain, source, startOf = processStart, platform = process.platform) {
+  if (source !== "resume")
+    return false;
+  const pid = provenClaudePid(chain);
+  return awaitingFirstMessage(dataDir, pid, pid === undefined ? undefined : startOf(pid), platform);
+}
+
 import { spawn } from "node:child_process";
-import { dirname as dirname4, join as join7 } from "node:path";
+import { dirname as dirname4, join as join8 } from "node:path";
 var MAX_HANDOFF_DEPTH = 3;
 var DEPTH_ENV = "HARNESSIM_HANDOFF_DEPTH";
 var PARENT_ENV = "HARNESSIM_HANDOFF_PARENT";
@@ -2089,7 +2151,7 @@ function handoffDepth(env = process.env) {
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 function relayNewerWatcher(pluginRoot, version, options) {
-  const script = join7(dirname4(pluginRoot), version, "node", "watch.mjs");
+  const script = join8(dirname4(pluginRoot), version, "node", "watch.mjs");
   const spawnFn = options.spawnFn ?? spawn;
   const argv = options.argv ?? process.argv.slice(2);
   const env = {
@@ -2165,14 +2227,14 @@ import {
   closeSync,
   fstatSync,
   fchmodSync,
-  mkdirSync as mkdirSync5,
+  mkdirSync as mkdirSync6,
   openSync,
   readFileSync as readFileSync3,
   readSync,
   writeFileSync as writeFileSync2,
   writeSync
 } from "node:fs";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var LOG_FILE = "waiting.log";
 var LOG_MAX_BYTES = 256 * 1024;
 var VERSION_TEXT = /^\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{0,30})?$/;
@@ -2218,8 +2280,8 @@ function decisionOf(output) {
 }
 function appendWaitingLog(dataDir, line) {
   try {
-    mkdirSync5(dataDir, { recursive: true, mode: 448 });
-    const path = join8(dataDir, LOG_FILE);
+    mkdirSync6(dataDir, { recursive: true, mode: 448 });
+    const path = join9(dataDir, LOG_FILE);
     const fd = openSync(path, "a", 384);
     try {
       fchmodSync(fd, 384);
@@ -2444,16 +2506,16 @@ import {
   fstatSync as fstatSync2,
   openSync as openSync2,
   readFileSync as readFileSync5,
-  statSync as statSync2
+  statSync as statSync3
 } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir as homedir3 } from "node:os";
-import { delimiter, isAbsolute, join as join10 } from "node:path";
+import { delimiter, isAbsolute, join as join11 } from "node:path";
 
 import { homedir as homedir2 } from "node:os";
 
 import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
-import { dirname as dirname5, join as join9, resolve } from "node:path";
+import { dirname as dirname5, join as join10, resolve } from "node:path";
 var PLUGIN_MCP_URL = `${DEFAULT_BASE_URL}/mcp`;
 function bareAddress(url) {
   return (url.trim().split(/[?#]/)[0] ?? "").replace(/\/+$/, "").toLowerCase();
@@ -2490,7 +2552,7 @@ function upFrom(cwd) {
 }
 function claudeJsonPath(env, home) {
   const dir = env.CLAUDE_CONFIG_DIR?.trim();
-  return join9(dir ? dir : home, ".claude.json");
+  return join10(dir ? dir : home, ".claude.json");
 }
 function findHandAddedServers(env, home, cwd) {
   const found = [];
@@ -2505,7 +2567,7 @@ function findHandAddedServers(env, home, cwd) {
     for (const [name, entry] of serversIn(project))
       if (isPluginServerCopy(entry))
         found.push({ name, scope: "local", dir });
-    for (const [name, entry] of serversIn(readJson2(join9(dir, ".mcp.json"))))
+    for (const [name, entry] of serversIn(readJson2(join10(dir, ".mcp.json"))))
       if (isPluginServerCopy(entry))
         found.push({ name, scope: "project", dir });
   }
@@ -2723,6 +2785,8 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
   }
   if (outcome.kind === "wake")
     return output("SessionStart", withLine(`HarnessIM: ${outcome.notice.text}. ${READ_HINT}`, twice));
+  if (resumedAndUntyped(deps.dataDir, deps.env, chain, source, deps.pidStart, deps.platform))
+    return output("SessionStart", withLine(RESUME_WAKE, twice));
   return output("SessionStart", withLine(`HarnessIM: watching for ${who}. ${WAKE_ONLY}`, twice));
 }
 async function promptSubmit(input, deps) {
@@ -2843,7 +2907,7 @@ function realProbe() {
     cwd: process.cwd(),
     isFile: (path) => {
       try {
-        return statSync2(path).isFile();
+        return statSync3(path).isFile();
       } catch {
         return false;
       }
@@ -2924,24 +2988,24 @@ function runHookWake(file, args, input, env, timeoutMs = SET_IDENTITY_CLI_TIMEOU
 function cliDataDir(env, platform, home) {
   const over = [env["HARNESSIM_HOME"], env["HARNESSIM_CLI_HOME"]].find((value) => value !== undefined && value !== "");
   if (over !== undefined)
-    return join10(over, "data");
+    return join11(over, "data");
   let base;
   if (platform === "win32")
     base = env["LOCALAPPDATA"];
   else if (platform === "darwin")
-    base = home === "" ? undefined : join10(home, "Library", "Application Support");
+    base = home === "" ? undefined : join11(home, "Library", "Application Support");
   else {
     const share = env["XDG_DATA_HOME"];
     if (share !== undefined && isAbsolute(share))
       base = share;
     else
-      base = home === "" ? undefined : join10(home, ".local", "share");
+      base = home === "" ? undefined : join11(home, ".local", "share");
   }
-  return base === undefined || base === "" ? undefined : join10(base, "harnessim");
+  return base === undefined || base === "" ? undefined : join11(base, "harnessim");
 }
 function wakeSessionFolder(dataDir, sessionKey) {
   const name = createHash("sha256").update(sessionKey, "utf8").digest("hex").slice(0, 16);
-  return join10(dataDir, "wake-sessions", name);
+  return join11(dataDir, "wake-sessions", name);
 }
 function readBoot() {
   try {
@@ -2989,7 +3053,7 @@ async function endpointAsk(sessionKey, verb, seams) {
     const dir = cliDataDir(seams.env, seams.platform, seams.home);
     if (dir === undefined)
       return;
-    const path = join10(wakeSessionFolder(dir, sessionKey), "endpoint.json");
+    const path = join11(wakeSessionFolder(dir, sessionKey), "endpoint.json");
     if (seams.platform === "win32" && !inWindowsProfile(path, seams.env, seams.home))
       return;
     const file = seams.readFile(path);
@@ -3269,10 +3333,14 @@ async function helpedPostSetIdentity(input, deps, wake) {
   const said = wake.said();
   return hookContext("PostToolUse", withLine2(said ? `${boundNotice(who)} ${said}` : boundNotice(who), handAddedLine2(input.tool_name, deps)));
 }
+function markTyped(deps, chain = ancestors(process.ppid)) {
+  noteTyped(deps.dataDir, provenClaudePid(chain), deps.now?.() ?? Date.now(), deps.pidStart, deps.platform);
+}
 async function helpedPostHarnessimTool(input, deps, raw, cli = realWakeCli(deps.env)) {
   const sessionId = input.session_id;
   if (!sessionId || !SET_IDENTITY_TOOL2.test(input.tool_name ?? "") || input.hook_event_name === "PostToolUseFailure")
     return postHarnessimTool(input, deps);
+  markTyped(deps);
   return helpedPostSetIdentity(input, deps, createWakeHelp(cli, deps.dataDir, sessionId, raw));
 }
 function helperExpected(dataDir, sessionId) {
@@ -3300,6 +3368,7 @@ async function helpedPromptSubmit(input, deps, raw, cli = realWakeCli(deps.env))
   const sessionId = input.session_id;
   if (!sessionId)
     return "";
+  markTyped(deps);
   const wake = createWakeHelp(cli, deps.dataDir, sessionId, raw);
   const identified = helperExpected(deps.dataDir, sessionId);
   const saying = identified ? wake.say("prompt") : undefined;
@@ -3509,6 +3578,8 @@ if (deps.env.HARNESSIM_DEBUG_LOG) {
 var writers = monitorWriters((chunk) => process.stdout.write(chunk), () => deps.now?.() ?? Date.now());
 var envClaude = Number(deps.env.CLAUDE_PID);
 var claude = chain.find((pid) => isClaudeProcess(pid)) ?? (chain.includes(envClaude) ? envClaude : claudePid(deps.env, chain));
+var typedPid = provenClaudePid(chain);
+var typedStart = typedPid === undefined ? undefined : (deps.pidStart ?? processStart)(typedPid);
 var sessionAlive = () => claude === undefined || pidAlive(claude);
 var owner = ownerOf(chain.find((pid) => isClaudeProcess(pid)) ?? (chain.includes(envClaude) ? envClaude : undefined));
 var ownerWatch = watchOwner({
@@ -3569,6 +3640,9 @@ var result = await watchWithHandoff({
         },
         deliver: writers.deliver,
         report: writers.report,
+        ...once ? {} : {
+          awaitTyped: () => awaitingFirstMessage(deps.dataDir, typedPid, typedStart)
+        },
         suppressed: (sessionId) => helperOwned || channelActive(deps.dataDir, sessionId, Date.now(), pidAlive),
         ...once ? { maxTicks: 1, sleep: async () => {
           return;

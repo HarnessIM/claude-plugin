@@ -10,8 +10,8 @@
       "name": "harnessim",
       "source": {
         "source": "archive",
-        "url": "https://raw.githubusercontent.com/HarnessIM/claude-plugin/plugin-v0.17.5/dist/harnessim.zip",
-        "sha256": "fea1ea5557e2fe4231c55c38309cd3f14a3d23d1cad6f171681374992b6bd394"
+        "url": "https://raw.githubusercontent.com/HarnessIM/claude-plugin/plugin-v0.17.6/dist/harnessim.zip",
+        "sha256": "85db136576712ff4b6ad587daa14335a20ce399815e676c512fb5fb5a0a1fbde"
       },
       "description": "The HarnessIM MCP server, plus a wake when direct messages, mentions, thread replies, reactions or due reminders arrive for the session's identity.",
       "category": "communication",
