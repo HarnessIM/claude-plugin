@@ -735,7 +735,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.17.6";
+var VERSION = "0.17.7";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 async function heldWake(deps, sessionId) {
@@ -2412,6 +2412,7 @@ var ENDPOINT_FILE_MAX = 4096;
 var ENDPOINT_REPLY_MAX = 1024;
 var ENDPOINT_TIMEOUT_MS = 2000;
 var ENDPOINT_START_SLACK_S = 2;
+var ENDPOINT_UNKNOWN = "UNKNOWN";
 var PUMP_POLL_MS = 2000;
 var LINE_MAX = 600;
 var LINE_BUFFER_MAX = 65536;
@@ -2600,7 +2601,9 @@ async function endpointAsk(sessionKey, verb, seams) {
     if (found === undefined)
       return;
     const now = seams.startOf(found.pid, found.started);
-    if (now === undefined || Math.abs(now - found.started) > ENDPOINT_START_SLACK_S)
+    if (now === undefined)
+      return ENDPOINT_UNKNOWN;
+    if (Math.abs(now - found.started) > ENDPOINT_START_SLACK_S)
       return;
     return await seams.connect(found.port, `${found.key} ${verb}
 `, ENDPOINT_TIMEOUT_MS);
@@ -2756,6 +2759,20 @@ function createWakeHelp(cli, dataDir, sessionId, raw) {
     }
     return false;
   }
+  async function anyUnknown(id) {
+    for (const candidate of sessionChain(dataDir, id)) {
+      const candidateKey = wakeSessionKey(candidate);
+      if (candidateKey === undefined)
+        continue;
+      try {
+        if (await cli.ask(candidateKey, "STATUS") === ENDPOINT_UNKNOWN)
+          return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
   async function ownerOf(id) {
     for (const candidate of sessionChain(dataDir, id)) {
       const candidateKey = wakeSessionKey(candidate);
@@ -2772,7 +2789,9 @@ function createWakeHelp(cli, dataDir, sessionId, raw) {
     async unusable(id) {
       if (cli.find() === undefined)
         return true;
-      return await ownerOf(id) === undefined;
+      if (await ownerOf(id) !== undefined)
+        return false;
+      return !await anyUnknown(id);
     },
     async bind() {
       const ran = await invoke("after-set-identity", SET_IDENTITY_CLI_TIMEOUT_MS);
@@ -2840,7 +2859,7 @@ async function helpedPostSetIdentity(input, deps, wake) {
   const claimed = claimFromSetIdentity(input.tool_response) !== undefined;
   let helped = claimed ? await wake.bind() : false;
   if (!helped && !ownLoopAllowed(deps.platform ?? wake.platform)) {
-    helped = claimed && wake.spawned() && await wake.recheck();
+    helped = claimed && wake.spawned();
     if (!helped)
       return windowsNoHelper(input, deps, bound, wake.said());
   } else if (!helped) {

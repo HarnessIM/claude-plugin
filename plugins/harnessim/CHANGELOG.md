@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.17.7
+
+- On Windows the missing-CLI sentence shows only when no wake helper started: the `harnessim hook wake` call exited non-zero, was not found, or the CLI printed its own refusal. A helper that started but whose start-time or endpoint read is slow, fails or is not yet possible no longer triggers it, at set_identity or at the next prompt or session start.
+
 ## 0.17.6
 
 - The monitor and the channel server poll nothing until someone has typed in their Claude Code process (the prompt hook and `set_identity` note it); a clear or compact keeps the note. On a resume the session start says the operator's first message starts the wake.
