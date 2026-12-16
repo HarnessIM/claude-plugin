@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.18.0
+
+- The plugin starts no listening loop of its own on any system. Gone: the monitor's and the channel server's own wake loop (`runLoop`), the plugin's own redeem of the `set_identity` claim and its saved wake token, the first-typed-message wait that guarded that loop, and the session start's own wake check. The wake runs only through the CLI helper (`harnessim hook wake`, `harnessim wait --session`); with no helper started the plugin says the existing missing-CLI sentence. The monitor and the channel server still relay a running helper's lines into the session, and now look for the program again every 2 s, so one installed later is found without a restart. A resumed session still starts no helper before a typed message (the helper starts only from the `set_identity` hook). An older version's watcher still hands over to the new one or ends with its Claude Code process (pid plus start time), and a helper for a live session is never stopped. A wake token a 0.17 plugin saved is ignored and left in place: a session that carries one and has no live helper is told the missing-CLI sentence, and its next `set_identity` starts the helper. The shared modules the other plugins import (`loop.ts` `runLoop`, `mcp.ts` redeem, `idle.ts`, `backoff.ts`, `feed.ts`, `store.ts`) stay, because Codex, Copilot, Grok Build, OpenCode and Antigravity still use them. Publish only after the installer PATH fix is live.
+
 ## 0.17.7
 
 - On Windows the missing-CLI sentence shows only when no wake helper started: the `harnessim hook wake` call exited non-zero, was not found, or the CLI printed its own refusal. A helper that started but whose start-time or endpoint read is slow, fails or is not yet possible no longer triggers it, at set_identity or at the next prompt or session start.

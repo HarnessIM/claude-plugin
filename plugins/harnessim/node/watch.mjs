@@ -1,40 +1,5 @@
 #!/usr/bin/env bun
 
-var DEFAULT_BACKOFF = {
-  baseMs: 1000,
-  maxMs: 60000,
-  jitter: 0.2
-};
-
-class Backoff {
-  options;
-  random;
-  failures = 0;
-  reported = new Set;
-  constructor(options = DEFAULT_BACKOFF, random = Math.random) {
-    this.options = options;
-    this.random = random;
-  }
-  fail() {
-    this.failures += 1;
-    const raw = Math.min(this.options.maxMs, this.options.baseMs * 2 ** (this.failures - 1));
-    const spread = raw * this.options.jitter;
-    return Math.round(raw - spread + this.random() * spread);
-  }
-  succeed() {
-    this.failures = 0;
-    this.reported.clear();
-  }
-  get attempts() {
-    return this.failures;
-  }
-  shouldReport(errorClass) {
-    if (this.reported.has(errorClass))
-      return false;
-    this.reported.add(errorClass);
-    return true;
-  }
-}
 function classifyError(error) {
   if (error instanceof HttpError) {
     if (error.status === 401 || error.status === 403)
@@ -616,7 +581,7 @@ function resolveDataDir(env, argv, home) {
 
 var PLUGIN_NAME = "harnessim";
 var CHANNEL_SERVER = "im-live";
-var VERSION = "0.17.7";
+var VERSION = "0.18.0";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 async function heldWake(deps, sessionId) {
@@ -724,13 +689,9 @@ function identityFromSetIdentity(toolInput, toolResponse) {
 }
 
 var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
-var RESUME_WAKE = "HarnessIM: this session was resumed, so its wake starts after the operator's first message.";
 var RECONNECT_FIRST = "reconnect the HarnessIM MCP server first if HarnessIM tools are missing";
 var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + `resume live notifications (${RECONNECT_FIRST}).`;
 var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
-function noWakeTokenNotice(who) {
-  return `HarnessIM plugin: the server handed back no wake token for ${who}, so live notifications are off in this session.`;
-}
 function boundNotice(who, waiting = "") {
   return `HarnessIM plugin: live notifications now follow ${who} in this session.${waiting} ${WAKE_ONLY}`;
 }
@@ -770,9 +731,6 @@ function takenOverNotice(identity) {
   const arg = rebindArgument(identity);
   const rule = "this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask.";
   return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
-}
-function lostNoticeOf(state) {
-  return state.identityLost?.via === "taken_over" ? takenOverNotice(state.identity) : identityLostNotice(state.identity);
 }
 function identityLostRemedy(identity) {
   const arg = rebindArgument(identity);
@@ -1419,32 +1377,9 @@ function claimToolsUpdate(dataDir, sessionId, line, now = new Date) {
   }
 }
 
-var ACTIVE_GAP_MS = 1000;
 var FIRST_STEP_AFTER_MS = 10 * 60000;
-var FIRST_STEP_GAP_MS = 15000;
 var SECOND_STEP_AFTER_MS = 30 * 60000;
-var IDLE_GAP_CAP_MS = 60000;
-var IDLE_SLICE_MS = 2000;
 var NOTE_TURN_MIN_MS = 5000;
-function idleGapMs(idleForMs) {
-  if (!(idleForMs >= FIRST_STEP_AFTER_MS))
-    return ACTIVE_GAP_MS;
-  if (idleForMs < SECOND_STEP_AFTER_MS)
-    return FIRST_STEP_GAP_MS;
-  return IDLE_GAP_CAP_MS;
-}
-async function sleepIdleGap(o) {
-  let slept = 0;
-  while (!o.signal.aborted) {
-    const last = Math.max(o.floorAt(), o.lastTurnAt() ?? 0);
-    const left = idleGapMs(o.now() - last) - slept;
-    if (left <= 0)
-      return;
-    const step = Math.min(left, IDLE_SLICE_MS);
-    await o.sleep(step, o.signal);
-    slept += step;
-  }
-}
 function readLastTurnAt(dataDir, sessionId) {
   try {
     const at = loadState(dataDir, sessionId).lastTurnAt;
@@ -1484,9 +1419,6 @@ var UTC_TICKS = /^\d{1,19}$/;
 var WIN_UTC_KIND = "winu";
 var START_SLACK_S = 2;
 var NO_CLI_WAKE = "HarnessIM: messages will not wake this session, because the HarnessIM CLI is missing or too old. Ask the operator to install or update the HarnessIM CLI.";
-function ownLoopAllowed(platform = process.platform) {
-  return platform !== "win32";
-}
 function utcTicksToEpoch(ticks) {
   if (!UTC_TICKS.test(ticks))
     return;
@@ -1654,32 +1586,8 @@ function inWindowsProfile(path, env, home) {
   return false;
 }
 
-var NO_TOKEN_SLEEP_MS = 5000;
-var DEAD_SLEEP_MS = 30000;
-var REFUSED_CONFIRM_MS = 1e4;
-var SUPPRESSED_SLEEP_MS = 1e4;
-var AWAIT_TYPED_SLEEP_MS = 1000;
-var POLL_TIMEOUT_MS = 1e4;
-var HOLD_TIMEOUT_EXTRA_MS = 15000;
-var HELD_GAP_MS = ACTIVE_GAP_MS;
 var DOWN_AFTER_FAILURES = 5;
 var DOWN_AFTER_MS = 180000;
-function downReason(errorClass) {
-  switch (errorClass) {
-    case "timeout":
-      return "no answer in time";
-    case "network":
-      return "network error";
-    case "server":
-      return "server error";
-    case "rate_limited":
-      return "rate limited";
-    case "auth":
-      return "request refused";
-    default:
-      return errorClass.replace(/_/g, " ");
-  }
-}
 function liveDelivery(live, context = {}) {
   const lastOk = live?.okAt === undefined ? {} : { last_ok: { at: live.okAt, tier: live.okTier ?? "unknown" } };
   if (live === undefined || live.failures === 0) {
@@ -1710,135 +1618,6 @@ function liveDelivery(live, context = {}) {
     down_after: `${String(DOWN_AFTER_FAILURES)} failures or ${String(DOWN_AFTER_MS / 60000)} min`,
     ...lastOk
   };
-}
-function recordLive(deps, sessionId, change) {
-  try {
-    updateState(deps.dataDir, sessionId, (state) => {
-      const live = state.live ?? { failures: 0 };
-      change(live);
-      state.live = live;
-    });
-  } catch {}
-}
-async function runLoop(deps) {
-  if (!ownLoopAllowed(deps.platform))
-    return "stopped";
-  const config = loadDepsConfig(deps);
-  const pollMs = config.pollSeconds * 1000;
-  const idlePollMs = config.idlePollSeconds * 1000;
-  const notify = deps.notify ?? deps.report;
-  const backoff = new Backoff;
-  const now = () => deps.now?.() ?? Date.now();
-  let failures = 0;
-  let failingSince = 0;
-  let down = false;
-  let ticks = 0;
-  let hold = config.holdSeconds;
-  let idleMs = pollMs;
-  let activeAt = now();
-  while (!deps.signal.aborted) {
-    if (deps.maxTicks !== undefined && ticks >= deps.maxTicks)
-      break;
-    ticks += 1;
-    const session = resolveSessionId(deps.env, deps.dataDir, deps.chain, undefined, deps.pidStart);
-    deps.onTick?.(session);
-    if (deps.signal.aborted)
-      break;
-    if (deps.awaitTyped?.()) {
-      await deps.sleep(AWAIT_TYPED_SLEEP_MS, deps.signal);
-      continue;
-    }
-    if (deps.suppressed?.(session.sessionId)) {
-      await deps.sleep(SUPPRESSED_SLEEP_MS, deps.signal);
-      continue;
-    }
-    let outcome;
-    try {
-      outcome = await checkWake(deps, session.sessionId, deps.tier, hold > 0 ? hold * 1000 + HOLD_TIMEOUT_EXTRA_MS : POLL_TIMEOUT_MS, deps.signal, hold);
-    } catch (error) {
-      if (deps.signal.aborted)
-        break;
-      if (hold > 0 && error instanceof HttpError && error.status === 400) {
-        hold = 0;
-        continue;
-      }
-      const cls = classifyError(error);
-      const at = now();
-      failures += 1;
-      if (failures === 1)
-        failingSince = at;
-      const tellDown = !down && (failures >= DOWN_AFTER_FAILURES || at - failingSince >= DOWN_AFTER_MS);
-      recordLive(deps, session.sessionId, (live) => {
-        live.failures = failures;
-        live.failingSince = new Date(failingSince).toISOString();
-        live.lastError = {
-          class: cls,
-          message: (error instanceof Error ? error.message : String(error)).slice(0, 200),
-          at: new Date(at).toISOString()
-        };
-        if (tellDown)
-          live.downSince = new Date(at).toISOString();
-      });
-      if (tellDown) {
-        down = true;
-        notify(downNotice(downReason(cls)));
-      }
-      const wait = backoff.fail();
-      const asked = error instanceof HttpError && error.retryAfterSeconds !== undefined ? error.retryAfterSeconds * 1000 : 0;
-      await deps.sleep(Math.max(wait, Math.min(asked, DEFAULT_BACKOFF.maxMs)), deps.signal);
-      continue;
-    }
-    backoff.succeed();
-    if (failures > 0 && outcome.kind !== "no_token" && outcome.kind !== "dead") {
-      const wasDown = down;
-      failures = 0;
-      down = false;
-      recordLive(deps, session.sessionId, (live) => {
-        live.failures = 0;
-        delete live.failingSince;
-        delete live.downSince;
-        live.recoveredAt = new Date(now()).toISOString();
-      });
-      if (wasDown)
-        notify(BACK_NOTICE);
-    }
-    if (outcome.kind === "lost")
-      notify(outcome.text);
-    if (outcome.kind === "wake") {
-      activeAt = now();
-      await deps.deliver(outcome.notice, session);
-    }
-    let wait;
-    if (outcome.kind === "no_token")
-      wait = NO_TOKEN_SLEEP_MS;
-    else if (outcome.kind === "refused")
-      wait = REFUSED_CONFIRM_MS;
-    else if (outcome.kind === "dead" || outcome.kind === "lost") {
-      wait = DEAD_SLEEP_MS;
-    } else if (outcome.held === true) {
-      idleMs = pollMs;
-      if (outcome.kind === "wake")
-        wait = HELD_GAP_MS;
-      else {
-        await sleepIdleGap({
-          sleep: deps.sleep,
-          signal: deps.signal,
-          now,
-          lastTurnAt: () => readLastTurnAt(deps.dataDir, session.sessionId),
-          floorAt: () => activeAt
-        });
-        continue;
-      }
-    } else if (outcome.kind === "wake") {
-      wait = pollMs;
-      idleMs = pollMs;
-    } else {
-      wait = idleMs;
-      idleMs = Math.min(idleMs * 2, idlePollMs);
-    }
-    await deps.sleep(wait, deps.signal);
-  }
-  return "stopped";
 }
 function abortableSleep(ms, signal) {
   return new Promise((resolve) => {
@@ -2030,64 +1809,8 @@ function realDeps() {
   };
 }
 
-import { mkdirSync as mkdirSync5, readdirSync as readdirSync5, statSync as statSync2, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join7 } from "node:path";
-var TYPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-function provenClaudePid(chain, isClaude = isClaudeProcess) {
-  return chain.find((pid) => isClaude(pid));
-}
-function typedPath(dataDir, pid) {
-  return join7(dataDir, "typed", `${pid}.json`);
-}
-function prune(dataDir, now) {
-  try {
-    const dir = join7(dataDir, "typed");
-    for (const name of readdirSync5(dir)) {
-      const file = join7(dir, name);
-      if (/^\d+\.json$/.test(name) && now - statSync2(file).mtimeMs > TYPED_KEEP_MS)
-        unlinkSync2(file);
-    }
-  } catch {}
-}
-function noteTyped(dataDir, pid, now = Date.now(), startOf = processStart, platform = process.platform) {
-  if (pid === undefined || !ownLoopAllowed(platform))
-    return;
-  try {
-    const startTime = startOf(pid);
-    const kept = readJson(typedPath(dataDir, pid));
-    if (kept?.pid === pid && kept.startTime === startTime && now - Date.parse(kept.at) < TYPED_KEEP_MS / 7)
-      return;
-    mkdirSync5(join7(dataDir, "typed"), { recursive: true });
-    writeJsonAtomic(typedPath(dataDir, pid), {
-      pid,
-      ...startTime === undefined ? {} : { startTime },
-      at: new Date(now).toISOString()
-    });
-    prune(dataDir, now);
-  } catch {}
-}
-function hasTyped(dataDir, pid, startTime) {
-  if (pid === undefined)
-    return false;
-  const kept = readJson(typedPath(dataDir, pid));
-  if (kept?.pid !== pid)
-    return false;
-  return kept.startTime === undefined || startTime === undefined || kept.startTime === startTime;
-}
-function awaitingFirstMessage(dataDir, pid, startTime, platform = process.platform) {
-  if (pid === undefined || !ownLoopAllowed(platform))
-    return false;
-  return !hasTyped(dataDir, pid, startTime);
-}
-function resumedAndUntyped(dataDir, _env, chain, source, startOf = processStart, platform = process.platform) {
-  if (source !== "resume")
-    return false;
-  const pid = provenClaudePid(chain);
-  return awaitingFirstMessage(dataDir, pid, pid === undefined ? undefined : startOf(pid), platform);
-}
-
 import { spawn } from "node:child_process";
-import { dirname as dirname4, join as join8 } from "node:path";
+import { dirname as dirname4, join as join7 } from "node:path";
 var MAX_HANDOFF_DEPTH = 3;
 var DEPTH_ENV = "HARNESSIM_HANDOFF_DEPTH";
 var PARENT_ENV = "HARNESSIM_HANDOFF_PARENT";
@@ -2151,7 +1874,7 @@ function handoffDepth(env = process.env) {
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 function relayNewerWatcher(pluginRoot, version, options) {
-  const script = join8(dirname4(pluginRoot), version, "node", "watch.mjs");
+  const script = join7(dirname4(pluginRoot), version, "node", "watch.mjs");
   const spawnFn = options.spawnFn ?? spawn;
   const argv = options.argv ?? process.argv.slice(2);
   const env = {
@@ -2227,14 +1950,14 @@ import {
   closeSync,
   fstatSync,
   fchmodSync,
-  mkdirSync as mkdirSync6,
+  mkdirSync as mkdirSync5,
   openSync,
   readFileSync as readFileSync3,
   readSync,
   writeFileSync as writeFileSync2,
   writeSync
 } from "node:fs";
-import { join as join9 } from "node:path";
+import { join as join8 } from "node:path";
 var LOG_FILE = "waiting.log";
 var LOG_MAX_BYTES = 256 * 1024;
 var VERSION_TEXT = /^\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{0,30})?$/;
@@ -2280,8 +2003,8 @@ function decisionOf(output) {
 }
 function appendWaitingLog(dataDir, line) {
   try {
-    mkdirSync6(dataDir, { recursive: true, mode: 448 });
-    const path = join9(dataDir, LOG_FILE);
+    mkdirSync5(dataDir, { recursive: true, mode: 448 });
+    const path = join8(dataDir, LOG_FILE);
     const fd = openSync(path, "a", 384);
     try {
       fchmodSync(fd, 384);
@@ -2506,16 +2229,16 @@ import {
   fstatSync as fstatSync2,
   openSync as openSync2,
   readFileSync as readFileSync5,
-  statSync as statSync3
+  statSync as statSync2
 } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir as homedir3 } from "node:os";
-import { delimiter, isAbsolute, join as join11 } from "node:path";
+import { delimiter, isAbsolute, join as join10 } from "node:path";
 
 import { homedir as homedir2 } from "node:os";
 
 import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
-import { dirname as dirname5, join as join10, resolve } from "node:path";
+import { dirname as dirname5, join as join9, resolve } from "node:path";
 var PLUGIN_MCP_URL = `${DEFAULT_BASE_URL}/mcp`;
 function bareAddress(url) {
   return (url.trim().split(/[?#]/)[0] ?? "").replace(/\/+$/, "").toLowerCase();
@@ -2552,7 +2275,7 @@ function upFrom(cwd) {
 }
 function claudeJsonPath(env, home) {
   const dir = env.CLAUDE_CONFIG_DIR?.trim();
-  return join10(dir ? dir : home, ".claude.json");
+  return join9(dir ? dir : home, ".claude.json");
 }
 function findHandAddedServers(env, home, cwd) {
   const found = [];
@@ -2567,7 +2290,7 @@ function findHandAddedServers(env, home, cwd) {
     for (const [name, entry] of serversIn(project))
       if (isPluginServerCopy(entry))
         found.push({ name, scope: "local", dir });
-    for (const [name, entry] of serversIn(readJson2(join10(dir, ".mcp.json"))))
+    for (const [name, entry] of serversIn(readJson2(join9(dir, ".mcp.json"))))
       if (isPluginServerCopy(entry))
         found.push({ name, scope: "project", dir });
   }
@@ -2638,87 +2361,7 @@ function refusalOutput(event, notice) {
   });
 }
 
-var TOKEN = /^wt_[A-Za-z0-9._-]+$/;
-var LINE = /^Wake token: (wt_[A-Za-z0-9._-]+) — GET (\S+) with it/m;
-var CLAIM_LINE = /^Wake claim: (wt_[A-Za-z0-9._-]+) — GET (\S+) with it/m;
-var REDEEM_TIMEOUT_MS = 5000;
-function structured(response) {
-  if (!response || typeof response !== "object" || Array.isArray(response))
-    return;
-  const wake = response.structuredContent?.wake;
-  if (typeof wake?.token !== "string" || !TOKEN.test(wake.token))
-    return;
-  return {
-    token: wake.token,
-    ...typeof wake.url === "string" ? { url: wake.url } : {}
-  };
-}
-function wakeFromSetIdentity(toolResponse) {
-  const found = structured(toolResponse);
-  if (found)
-    return withUrl(found);
-  const line = LINE.exec(toolText(toolResponse));
-  if (!line)
-    return;
-  return withUrl({ token: line[1] ?? "", url: line[2] ?? "" });
-}
-function claimFromSetIdentity(toolResponse) {
-  const line = CLAIM_LINE.exec(toolText(toolResponse));
-  if (!line)
-    return;
-  return { claim: line[1] ?? "", url: line[2] ?? "" };
-}
-function withUrl(grant) {
-  return grant.url !== undefined && /^https?:\/\//.test(grant.url) ? grant : { token: grant.token };
-}
-function sameOrigin(a, b) {
-  try {
-    return new URL(a).origin === new URL(b).origin;
-  } catch {
-    return false;
-  }
-}
-async function redeemWakeClaim(found, options) {
-  const named = found.url !== undefined && /^https?:\/\//.test(found.url) ? found.url : undefined;
-  const url = named !== undefined && sameOrigin(named, options.fallbackUrl) ? named : options.fallbackUrl;
-  const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
-  try {
-    const response = await doFetch(url, {
-      method: "GET",
-      headers: {
-        ...options.headers ?? {},
-        authorization: `Bearer ${found.claim}`
-      },
-      signal: AbortSignal.timeout(options.timeoutMs ?? REDEEM_TIMEOUT_MS)
-    });
-    if (!response.ok)
-      return;
-    const body = await response.json();
-    const token = body?.wake_token;
-    if (typeof token !== "string" || !TOKEN.test(token))
-      return;
-    return named !== undefined && url === named ? { token, url } : { token };
-  } catch {
-    return;
-  }
-}
-async function wakeGrantFromSetIdentity(toolResponse, options) {
-  const direct = wakeFromSetIdentity(toolResponse);
-  if (direct)
-    return direct;
-  const claim = claimFromSetIdentity(toolResponse);
-  return claim ? redeemWakeClaim(claim, options) : undefined;
-}
-function wakeGrantOf(deps, response) {
-  return wakeGrantFromSetIdentity(response, {
-    ...deps.fetch ? { fetch: deps.fetch } : {},
-    fallbackUrl: `${loadDepsConfig(deps).baseUrl}/wake`
-  });
-}
-
-var SESSION_START_BUDGET_MS = 4000;
 var PROMPT_BUDGET_MS = 2500;
-var SET_IDENTITY_BUDGET_MS = 3000;
 function output(event, context) {
   if (!context)
     return "";
@@ -2770,24 +2413,8 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
   const recovered = recoverBinding(deps.dataDir, sessionId);
   if (recovered.kind === "lost")
     return output("SessionStart", withLine(recovered.text, twice));
-  const state = loadState(deps.dataDir, sessionId);
-  if (!state.wake) {
-    const hint = resolveIdentity(undefined, findProjectFile(deps.cwd)?.file, loadDepsConfig(deps));
-    return output("SessionStart", withLine(hint ? `${NOT_WATCHING} This project's identity is ${describeIdentity(hint)}.` : NOT_WATCHING, twice));
-  }
-  const who = wakeNotice(state.identity).identity;
-  const outcome = await checkWithin(deps, sessionId, `session-start:${source}`, SESSION_START_BUDGET_MS);
-  if (outcome.kind === "refused")
-    return output("SessionStart", withLine("", twice));
-  if (outcome.kind === "dead" || outcome.kind === "lost") {
-    const after = loadState(deps.dataDir, sessionId);
-    return output("SessionStart", withLine(state.identity || after.identityLost?.via === "taken_over" ? lostNoticeOf(after) : REFUSED, twice));
-  }
-  if (outcome.kind === "wake")
-    return output("SessionStart", withLine(`HarnessIM: ${outcome.notice.text}. ${READ_HINT}`, twice));
-  if (resumedAndUntyped(deps.dataDir, deps.env, chain, source, deps.pidStart, deps.platform))
-    return output("SessionStart", withLine(RESUME_WAKE, twice));
-  return output("SessionStart", withLine(`HarnessIM: watching for ${who}. ${WAKE_ONLY}`, twice));
+  const hint = resolveIdentity(undefined, findProjectFile(deps.cwd)?.file, loadDepsConfig(deps));
+  return output("SessionStart", withLine(hint ? `${NOT_WATCHING} This project's identity is ${describeIdentity(hint)}.` : NOT_WATCHING, twice));
 }
 async function promptSubmit(input, deps) {
   const sessionId = input.session_id;
@@ -2804,51 +2431,13 @@ async function promptSubmit(input, deps) {
   return output("UserPromptSubmit", tools === undefined ? wake : `${wake}
 ${tools}`);
 }
-async function postSetIdentity(input, deps) {
-  const sessionId = input.session_id;
-  if (!sessionId)
-    return "";
-  const bound = identityFromSetIdentity(input.tool_input, input.tool_response);
-  if (!bound)
-    return "";
-  const grant = await wakeGrantOf(deps, input.tool_response);
-  const at = new Date(deps.now?.() ?? Date.now()).toISOString();
-  try {
-    updateState(deps.dataDir, sessionId, (state) => {
-      state.identity = { ...bound, source: "set_identity", at };
-      delete state.identityLost;
-      if (grant) {
-        state.wake = {
-          token: grant.token,
-          ...grant.url ? { url: grant.url } : {},
-          at,
-          since: null
-        };
-      } else {
-        delete state.wake;
-      }
-    });
-  } catch {
-    return "";
-  }
-  const who = `@${bound.name} (${bound.id})`;
-  if (!grant) {
-    return output("PostToolUse", withLine(noWakeTokenNotice(who), handAddedLine(input.tool_name, deps)));
-  }
-  const first = await checkWithin(deps, sessionId, "set_identity", SET_IDENTITY_BUDGET_MS);
-  const waiting = first.kind === "wake" ? ` Something is already waiting: ${first.notice.text}. ${READ_HINT}` : " Nothing is waiting now.";
-  return output("PostToolUse", withLine(boundNotice(who, waiting), handAddedLine(input.tool_name, deps)));
-}
-function handAddedLine(toolName, deps) {
-  return toolName !== undefined && ranOnHandAddedServer(toolName) ? boundOnHandAddedNotice(toolName, handAdded(deps)) : undefined;
-}
 var SET_IDENTITY_TOOL = /__set_identity$/;
 async function postHarnessimTool(input, deps) {
   const sessionId = input.session_id;
   if (!sessionId)
     return "";
   if (SET_IDENTITY_TOOL.test(input.tool_name ?? "")) {
-    return input.hook_event_name === "PostToolUseFailure" ? "" : postSetIdentity(input, deps);
+    return "";
   }
   if (input.hook_event_name === "PostToolUseFailure") {
     const refused = refusalNotice(input.error, input.tool_response);
@@ -2872,6 +2461,14 @@ async function postHarnessimTool(input, deps) {
   return output(input.hook_event_name ?? "PostToolUse", text);
 }
 
+var CLAIM_LINE = /^Wake claim: (wt_[A-Za-z0-9._-]+) — GET (\S+) with it/m;
+function claimFromSetIdentity(toolResponse) {
+  const line = CLAIM_LINE.exec(toolText(toolResponse));
+  if (!line)
+    return;
+  return { claim: line[1] ?? "", url: line[2] ?? "" };
+}
+
 var HELPER_WAIT_MS = 1500;
 var HELPER_POLL_MS = 100;
 var SET_IDENTITY_CLI_TIMEOUT_MS = 5000;
@@ -2886,7 +2483,7 @@ var PUMP_POLL_MS = 2000;
 var LINE_MAX = 600;
 var LINE_BUFFER_MAX = 65536;
 var STATUS_PROBE_MS = 5000;
-var SET_IDENTITY_WORST_CASE_MS = SET_IDENTITY_CLI_TIMEOUT_MS + 2 * (HELPER_WAIT_MS + ENDPOINT_TIMEOUT_MS) + WIN_START_READ_MS + REDEEM_TIMEOUT_MS + SET_IDENTITY_BUDGET_MS;
+var SET_IDENTITY_WORST_CASE_MS = SET_IDENTITY_CLI_TIMEOUT_MS + 2 * (HELPER_WAIT_MS + ENDPOINT_TIMEOUT_MS) + WIN_START_READ_MS;
 var SESSION_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 var ENDPOINT_KEY = /^[0-9a-f]{64}$/;
 var ENDPOINT_TOKEN = /^[a-z]{2}_[A-Za-z0-9._-]{16,512}$/;
@@ -2908,7 +2505,7 @@ function realProbe() {
     cwd: process.cwd(),
     isFile: (path) => {
       try {
-        return statSync3(path).isFile();
+        return statSync2(path).isFile();
       } catch {
         return false;
       }
@@ -2989,24 +2586,24 @@ function runHookWake(file, args, input, env, timeoutMs = SET_IDENTITY_CLI_TIMEOU
 function cliDataDir(env, platform, home) {
   const over = [env["HARNESSIM_HOME"], env["HARNESSIM_CLI_HOME"]].find((value) => value !== undefined && value !== "");
   if (over !== undefined)
-    return join11(over, "data");
+    return join10(over, "data");
   let base;
   if (platform === "win32")
     base = env["LOCALAPPDATA"];
   else if (platform === "darwin")
-    base = home === "" ? undefined : join11(home, "Library", "Application Support");
+    base = home === "" ? undefined : join10(home, "Library", "Application Support");
   else {
     const share = env["XDG_DATA_HOME"];
     if (share !== undefined && isAbsolute(share))
       base = share;
     else
-      base = home === "" ? undefined : join11(home, ".local", "share");
+      base = home === "" ? undefined : join10(home, ".local", "share");
   }
-  return base === undefined || base === "" ? undefined : join11(base, "harnessim");
+  return base === undefined || base === "" ? undefined : join10(base, "harnessim");
 }
 function wakeSessionFolder(dataDir, sessionKey) {
   const name = createHash("sha256").update(sessionKey, "utf8").digest("hex").slice(0, 16);
-  return join11(dataDir, "wake-sessions", name);
+  return join10(dataDir, "wake-sessions", name);
 }
 function readBoot() {
   try {
@@ -3054,7 +2651,7 @@ async function endpointAsk(sessionKey, verb, seams) {
     const dir = cliDataDir(seams.env, seams.platform, seams.home);
     if (dir === undefined)
       return;
-    const path = join11(wakeSessionFolder(dir, sessionKey), "endpoint.json");
+    const path = join10(wakeSessionFolder(dir, sessionKey), "endpoint.json");
     if (seams.platform === "win32" && !inWindowsProfile(path, seams.env, seams.home))
       return;
     const file = seams.readFile(path);
@@ -3251,7 +2848,6 @@ function createWakeHelp(cli, dataDir, sessionId, raw) {
     return;
   }
   return {
-    platform: cli.platform,
     said: () => refusal,
     spawned: () => started,
     ownerOf,
@@ -3300,11 +2896,11 @@ function withLine2(text, line) {
   return text === "" ? line : `${text}
 ${line}`;
 }
-function handAddedLine2(toolName, deps) {
+function handAddedLine(toolName, deps) {
   return toolName !== undefined && ranOnHandAddedServer(toolName) ? boundOnHandAddedNotice(toolName, findHandAddedServers(deps.env, deps.home ?? homedir3(), deps.cwd)) : undefined;
 }
 var nowIso = (deps) => new Date(deps.now?.() ?? Date.now()).toISOString();
-function windowsNoHelper(input, deps, bound, said) {
+function noHelper(input, deps, bound, said) {
   const sessionId = input.session_id ?? "";
   try {
     updateState(deps.dataDir, sessionId, (state) => {
@@ -3316,7 +2912,7 @@ function windowsNoHelper(input, deps, bound, said) {
     return "";
   }
   const who = `@${bound.name} (${bound.id})`;
-  return hookContext("PostToolUse", withLine2(`${boundNotice(who)} ${said ?? NO_CLI_WAKE}`, handAddedLine2(input.tool_name, deps)));
+  return hookContext("PostToolUse", withLine2(`${boundNotice(who)} ${said ?? NO_CLI_WAKE}`, handAddedLine(input.tool_name, deps)));
 }
 async function helpedPostSetIdentity(input, deps, wake) {
   const sessionId = input.session_id;
@@ -3327,16 +2923,10 @@ async function helpedPostSetIdentity(input, deps, wake) {
     return "";
   const claimed = claimFromSetIdentity(input.tool_response) !== undefined;
   let helped = claimed ? await wake.bind() : false;
-  if (!helped && !ownLoopAllowed(deps.platform ?? wake.platform)) {
+  if (!helped) {
     helped = claimed && wake.spawned();
     if (!helped)
-      return windowsNoHelper(input, deps, bound, wake.said());
-  } else if (!helped) {
-    const own = await postSetIdentity(input, deps);
-    const holds = loadState(deps.dataDir, sessionId).wake !== undefined;
-    if (holds || !claimed || !wake.spawned() || !await wake.recheck())
-      return own;
-    helped = true;
+      return noHelper(input, deps, bound, wake.said());
   }
   const at = nowIso(deps);
   try {
@@ -3350,21 +2940,17 @@ async function helpedPostSetIdentity(input, deps, wake) {
   }
   const who = `@${bound.name} (${bound.id})`;
   const said = wake.said();
-  return hookContext("PostToolUse", withLine2(said ? `${boundNotice(who)} ${said}` : boundNotice(who), handAddedLine2(input.tool_name, deps)));
-}
-function markTyped(deps, chain = ancestors(process.ppid)) {
-  noteTyped(deps.dataDir, provenClaudePid(chain), deps.now?.() ?? Date.now(), deps.pidStart, deps.platform);
+  return hookContext("PostToolUse", withLine2(said ? `${boundNotice(who)} ${said}` : boundNotice(who), handAddedLine(input.tool_name, deps)));
 }
 async function helpedPostHarnessimTool(input, deps, raw, cli = realWakeCli(deps.env)) {
   const sessionId = input.session_id;
   if (!sessionId || !SET_IDENTITY_TOOL2.test(input.tool_name ?? "") || input.hook_event_name === "PostToolUseFailure")
     return postHarnessimTool(input, deps);
-  markTyped(deps);
   return helpedPostSetIdentity(input, deps, createWakeHelp(cli, deps.dataDir, sessionId, raw));
 }
 function helperExpected(dataDir, sessionId) {
   const state = loadState(dataDir, sessionId);
-  return state.identity !== undefined && state.wake === undefined;
+  return state.identity !== undefined;
 }
 var HELD_TOKEN_MS = 1500;
 function heldTokenOf(cli, dataDir) {
@@ -3374,8 +2960,8 @@ function heldTokenOf(cli, dataDir) {
 function withHeldToken(deps, cli = realWakeCli(deps.env)) {
   return deps.heldToken === undefined ? { ...deps, heldToken: heldTokenOf(cli, deps.dataDir) } : deps;
 }
-async function windowsLine(deps, wake, sessionId, identified) {
-  if (ownLoopAllowed(deps.platform ?? wake.platform) || !identified)
+async function noHelperLine(wake, sessionId, identified) {
+  if (!identified)
     return;
   try {
     return await wake.unusable(sessionId) ? NO_CLI_WAKE : undefined;
@@ -3387,13 +2973,12 @@ async function helpedPromptSubmit(input, deps, raw, cli = realWakeCli(deps.env))
   const sessionId = input.session_id;
   if (!sessionId)
     return "";
-  markTyped(deps);
   const wake = createWakeHelp(cli, deps.dataDir, sessionId, raw);
   const identified = helperExpected(deps.dataDir, sessionId);
   const saying = identified ? wake.say("prompt") : undefined;
   const shown = await promptSubmit(input, withHeldToken(deps, cli));
   const said = saying ? await saying : undefined;
-  return mergeContext(shown, said ?? await windowsLine(deps, wake, sessionId, identified), "UserPromptSubmit");
+  return mergeContext(shown, said ?? await noHelperLine(wake, sessionId, identified), "UserPromptSubmit");
 }
 var CONTROL = /[\u0000-\u001f\u007f]/g;
 var WAKE_ONE = /^New HarnessIM items for (.+) - run harnessim inbox$/;
@@ -3469,32 +3054,25 @@ function spawnLines(file, args, env) {
     }
   };
 }
-var OWNED_PROBE_MS = 2500;
-async function ownedNow(cli, dataDir, sessionId) {
-  if (cli.find() === undefined)
-    return false;
-  const owner = await withDeadline(OWNED_PROBE_MS, undefined, () => createWakeHelp(cli, dataDir, sessionId, "").ownerOf(sessionId));
-  return owner !== undefined;
-}
 async function runPump(run) {
   const file = run.cli.find();
   if (file === undefined)
     return "stopped";
   const help = createWakeHelp(run.cli, run.dataDir, run.session(), "");
-  let owned = run.ownedAtStart ?? false;
-  const setOwned = (value) => {
-    if (value === owned)
-      return;
-    owned = value;
-    run.owned?.(value);
-  };
   while (!run.signal.aborted && (run.alive?.() ?? true)) {
     const owner = await help.ownerOf(run.session());
-    setOwned(owner !== undefined);
     const key = owner === undefined ? undefined : wakeSessionKey(owner);
     if (key !== undefined)
       await attachOnce(run, file, key);
-    setOwned(false);
+    await run.sleep(PUMP_POLL_MS, run.signal);
+  }
+  return "stopped";
+}
+async function runPumpUntilStopped(run) {
+  while (!run.signal.aborted && (run.alive?.() ?? true)) {
+    await runPump(run);
+    if (run.signal.aborted)
+      break;
     await run.sleep(PUMP_POLL_MS, run.signal);
   }
   return "stopped";
@@ -3564,7 +3142,6 @@ async function probeViaHelper(deps, wake, sessionId) {
 }
 
 var deps = depsFromProcess();
-var helperOwned = false;
 var controller = new AbortController;
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(sig, () => controller.abort());
@@ -3574,7 +3151,6 @@ var cleanup = setTimeout(() => {
   cleanOldVersions(pluginRoot);
 }, 1e4);
 cleanup.unref();
-var once = process.argv.includes("--once");
 listProcessesSlowly();
 var chain = ancestors(process.ppid);
 if (deps.env.HARNESSIM_DEBUG_LOG) {
@@ -3597,8 +3173,6 @@ if (deps.env.HARNESSIM_DEBUG_LOG) {
 var writers = monitorWriters((chunk) => process.stdout.write(chunk), () => deps.now?.() ?? Date.now());
 var envClaude = Number(deps.env.CLAUDE_PID);
 var claude = chain.find((pid) => isClaudeProcess(pid)) ?? (chain.includes(envClaude) ? envClaude : claudePid(deps.env, chain));
-var typedPid = provenClaudePid(chain);
-var typedStart = typedPid === undefined ? undefined : (deps.pidStart ?? processStart)(typedPid);
 var sessionAlive = () => claude === undefined || pidAlive(claude);
 var owner = ownerOf(chain.find((pid) => isClaudeProcess(pid)) ?? (chain.includes(envClaude) ? envClaude : undefined));
 var ownerWatch = watchOwner({
@@ -3630,10 +3204,9 @@ var result = await watchWithHandoff({
   run: async (signal) => {
     const sessionNow = () => resolveSessionId(deps.env, deps.dataDir, chain, undefined, deps.pidStart).sessionId;
     const wakeCli = realWakeCli(deps.env);
-    helperOwned = await ownedNow(wakeCli, deps.dataDir, sessionNow());
-    const pump = once ? Promise.resolve("stopped") : runPump({
+    const ownerTick = setInterval(() => ownerWatch.check(), 2000);
+    const stopped = await runPumpUntilStopped({
       cli: wakeCli,
-      ownedAtStart: helperOwned,
       dataDir: deps.dataDir,
       session: sessionNow,
       signal,
@@ -3641,36 +3214,8 @@ var result = await watchWithHandoff({
       deliver: (line) => writers.report(line.text),
       sleep: abortableSleep,
       muted: () => channelActive(deps.dataDir, sessionNow(), Date.now(), pidAlive),
-      alive: sessionAlive,
-      owned: (value) => {
-        helperOwned = value;
-      }
+      alive: sessionAlive
     });
-    const ownerTick = ownLoopAllowed(deps.platform) ? undefined : setInterval(() => ownerWatch.check(), 2000);
-    const [stopped] = await Promise.all([
-      runLoop({
-        ...deps,
-        tier: "monitor",
-        chain,
-        sleep: abortableSleep,
-        signal,
-        onTick: () => {
-          ownerWatch.check();
-        },
-        deliver: writers.deliver,
-        report: writers.report,
-        ...once ? {} : {
-          awaitTyped: () => awaitingFirstMessage(deps.dataDir, typedPid, typedStart)
-        },
-        suppressed: (sessionId) => helperOwned || channelActive(deps.dataDir, sessionId, Date.now(), pidAlive),
-        ...once ? { maxTicks: 1, sleep: async () => {
-          return;
-        } } : {}
-      }),
-      pump
-    ]);
-    if (ownerTick !== undefined && relayParent > 0 && !signal.aborted)
-      await new Promise((done) => signal.addEventListener("abort", () => done(), { once: true }));
     clearInterval(ownerTick);
     return stopped;
   }
