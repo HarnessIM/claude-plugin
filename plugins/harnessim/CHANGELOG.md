@@ -4,6 +4,18 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.20.1
+
+- A `SessionEnd` hook runs `harnessim.mjs hook waiting clear`, so a session that ends with a permission wait open ends the wait, as `Stop` and `SubagentStop` do.
+
+## 0.20.0
+
+- The plugin ships one JavaScript file, `node/harnessim.mjs`, in place of seven (`session-start`, `prompt-submit`, `post-tool`, `waiting`, `watch`, `headers-helper`, `post-set-identity`), so the shared code is in one bundle. Every entry is `node harnessim.mjs <job> [args]`: `hook session-start|prompt-submit|post-tool|waiting [clear]` (stdin is the hook JSON), `headers <data dir>` (the MCP headers helper) and `monitor <data dir>` (the wake monitor). `hooks/hooks.json`, `monitors/monitors.json`, `.mcp.json` and `scripts/run`, `run.sh`, `run.cmd` (now `run.sh hook|headers|monitor...`) name the new file; a monitor that hands over to a newer version starts its `node/harnessim.mjs monitor`. Same hooks, same outputs, same wake path.
+
+## 0.19.0
+
+- The plugin's second MCP server, `im-live` (the channel push server), is removed. Gone: its `.mcp.json` entry, the `channels` opt-in in `plugin.json`, `node/channel-server.mjs`, its `live_status` tool, and the channel opt-in. A session no longer lists an `im-live` server in `/mcp`, and the tool ids `mcp__plugin_harnessim_im-live__*` no longer exist. Wake is unchanged: the monitor relays the CLI helper's lines, as before. A launcher that an old config still points at `channel-server` exits 0.
+
 ## 0.18.0
 
 - The plugin starts no listening loop of its own on any system. Gone: the monitor's and the channel server's own wake loop (`runLoop`), the plugin's own redeem of the `set_identity` claim and its saved wake token, the first-typed-message wait that guarded that loop, and the session start's own wake check. The wake runs only through the CLI helper (`harnessim hook wake`, `harnessim wait --session`); with no helper started the plugin says the existing missing-CLI sentence. The monitor and the channel server still relay a running helper's lines into the session, and now look for the program again every 2 s, so one installed later is found without a restart. A resumed session still starts no helper before a typed message (the helper starts only from the `set_identity` hook). An older version's watcher still hands over to the new one or ends with its Claude Code process (pid plus start time), and a helper for a live session is never stopped. A wake token a 0.17 plugin saved is ignored and left in place: a session that carries one and has no live helper is told the missing-CLI sentence, and its next `set_identity` starts the helper. The shared modules the other plugins import (`loop.ts` `runLoop`, `mcp.ts` redeem, `idle.ts`, `backoff.ts`, `feed.ts`, `store.ts`) stay, because Codex, Copilot, Grok Build, OpenCode and Antigravity still use them. Publish only after the installer PATH fix is live.

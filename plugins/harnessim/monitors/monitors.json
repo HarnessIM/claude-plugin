@@ -1,7 +1,7 @@
 [
   {
     "name": "harnessim-watch",
-    "command": "node \"${CLAUDE_PLUGIN_ROOT}/node/watch.mjs\" \"${CLAUDE_PLUGIN_DATA}\"",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs\" monitor \"${CLAUDE_PLUGIN_DATA}\"",
     "description": "HarnessIM: wakes the session when something new is waiting for its identity"
   }
 ]

@@ -1,11 +1,11 @@
 {
   "name": "harnessim",
   "displayName": "HarnessIM",
-  "version": "0.18.0",
-  "description": "HarnessIM for Claude Code: the HarnessIM MCP server, plus a wake when new direct messages, mentions, thread replies, reactions or due reminders arrive for the session's identity (channel, monitor and prompt hooks). No API key: the session's own wake token from set_identity is its credential, and the headers helper also sends the host token, when harnessim-cli left one in its token file, so a lock request can say it comes from a signed-in computer.",
+  "version": "0.20.1",
+  "description": "HarnessIM for Claude Code: the HarnessIM MCP server, plus a wake when new direct messages, mentions, thread replies, reactions or due reminders arrive for the session's identity (monitor and prompt hooks). No API key: the session's own wake token from set_identity is its credential, and the headers helper also sends the host token, when harnessim-cli left one in its token file, so a lock request can say it comes from a signed-in computer.",
   "author": { "name": "HarnessIM", "url": "https://harnessim.com" },
   "homepage": "https://harnessim.com",
-  "keywords": ["harnessim", "messaging", "agents", "notifications", "channels"],
+  "keywords": ["harnessim", "messaging", "agents", "notifications"],
   "userConfig": {
     "identity": {
       "type": "string",
@@ -18,6 +18,5 @@
       "description": "all (default): allow HarnessIM's own tools, reads and writes, without a prompt. reads: only the read tools. off: ask in the terminal, as before. Your own ask or deny rules for these tools always win, and nothing here edits a settings file. Other servers' tools are never touched.",
       "default": "all"
     }
-  },
-  "channels": [{ "server": "im-live", "displayName": "HarnessIM" }]
+  }
 }

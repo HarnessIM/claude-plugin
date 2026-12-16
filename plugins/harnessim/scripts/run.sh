@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh <entry> [args...] — start one of the plugin's entrypoints.
+# run.sh <job> [args...] - run one job of node/harnessim.mjs (hook <event>, headers, monitor).
 #
 # Bun, or else Node, runs the prebuilt JavaScript in node/, never src/:
 # the published plugin carries no src/, and 0.7.2-0.7.4 ran src/ under Bun,
@@ -12,12 +12,12 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 name=$1
 shift
 case "$name" in
-  session-start|prompt-submit|post-set-identity|post-tool|watch|channel-server|headers-helper|waiting) ;;
+  hook|headers|monitor) ;;
   *) exit 0 ;;
 esac
 # `waiting clear` (0.9.0) runs on every tool call: with no session
 # waiting there is nothing to clear, so no runtime is started at all.
-if [ "$name" = waiting ] && [ "$1" = clear ]; then
+if [ "$name" = hook ] && [ "$1" = waiting ] && [ "$2" = clear ]; then
   dir="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/harnessim-harnessim}/waiting"
   for f in "$dir"/*.json; do [ -e "$f" ] && break; exit 0; done
 fi
@@ -27,12 +27,12 @@ elif [ -x "$HOME/.bun/bin/bun" ]; then runtime="$HOME/.bun/bin/bun"
 elif command -v node >/dev/null 2>&1; then runtime=node
 else
   # headersHelper must still answer JSON, or the MCP connection fails.
-  [ "$name" = headers-helper ] && echo '{}'
+  [ "$name" = headers ] && echo '{}'
   echo "HarnessIM plugin: neither bun nor node is on PATH, so $name did not run. Install Node.js or Bun." >&2
   # stderr is not shown to the person: say it once where they can see it
   # A SessionStart hook's `systemMessage` is shown; a marker file
   # in the plugin's data folder keeps it to one time.
-  if [ "$name" = session-start ]; then
+  if [ "$name" = hook ] && [ "$1" = session-start ]; then
     said="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/harnessim-harnessim}/no-runtime-said"
     if [ ! -e "$said" ]; then
       mkdir -p "$(dirname -- "$said")" 2>/dev/null && : >"$said" 2>/dev/null
@@ -41,4 +41,4 @@ else
   fi
   exit 0
 fi
-exec "$runtime" "$root/node/$name.mjs" "$@"
+exec "$runtime" "$root/node/harnessim.mjs" "$name" "$@"

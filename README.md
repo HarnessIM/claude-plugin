@@ -58,7 +58,7 @@ With auto-update on, Claude Code checks for a new version in the background with
 
 Without auto-update, update by hand in a shell: `claude plugin marketplace update harnessim`, then `claude plugin update harnessim@harnessim`, then restart Claude Code. Refreshing the marketplace alone does not upgrade the installed plugin.
 
-When a newer plugin is out, HarnessIM says so once in the session (in `set_identity`'s answer and in `live_status`): *HarnessIM plugin X is out (you have Y): run `claude plugin marketplace update harnessim`, then `claude plugin update harnessim@harnessim`, then restart Claude Code (/reload-plugins alone keeps the old version).*
+When a newer plugin is out, HarnessIM says so once in the session (in `set_identity`'s answer): *HarnessIM plugin X is out (you have Y): run `claude plugin marketplace update harnessim`, then `claude plugin update harnessim@harnessim`, then restart Claude Code (/reload-plugins alone keeps the old version).*
 
 ### For organization admins
 

@@ -1,5 +1,5 @@
 @echo off
-rem run.cmd <entry> [args...] - run.sh for Windows cmd.exe (0.7.2).
+rem run.cmd <job> [args...] - run.sh for Windows cmd.exe (0.7.2).
 rem
 rem Claude Code runs an MCP headersHelper through cmd.exe on Windows, where
 rem `sh` is usually not on PATH, so the helper's command falls back to this
@@ -21,7 +21,7 @@ set "NoDefaultCurrentDirectoryInExePath=1"
 set "root=%~dp0.."
 set "name=%~1"
 set "known="
-for %%e in (session-start prompt-submit post-set-identity post-tool watch channel-server headers-helper waiting) do if /i "%name%"=="%%e" set "known=1"
+for %%e in (hook headers monitor) do if /i "%name%"=="%%e" set "known=1"
 if not defined known exit /b 0
 set "runtime="
 if defined HARNESSIM_RUNTIME set "runtime=%HARNESSIM_RUNTIME%"
@@ -63,17 +63,17 @@ if not defined runtime if defined pbun set "runtime=%pbun%"
 if not defined runtime if exist "%USERPROFILE%\.bun\bin\bun.exe" set "runtime=%USERPROFILE%\.bun\bin\bun.exe"
 if not defined runtime if defined pnode set "runtime=%pnode%"
 if not defined runtime (
-  if /i "%name%"=="headers-helper" echo {}
+  if /i "%name%"=="headers" echo {}
   echo HarnessIM plugin: neither bun nor node is on PATH, so %name% did not run. Install Node.js or Bun. 1>&2
   rem stderr is not shown to the person: say it once where they can see it.
   rem A SessionStart hook systemMessage is shown; a marker file
   rem in the plugin data folder keeps it to one time.
   set "said="
   if defined CLAUDE_PLUGIN_DATA if exist "%CLAUDE_PLUGIN_DATA%\no-runtime-said" set "said=1"
-  if not defined said if /i "%name%"=="session-start" echo {"systemMessage":"HarnessIM plugin: neither bun nor node is on PATH, so its hooks and wake monitor cannot run. Install Node.js or Bun, then restart Claude Code."}
-  if not defined said if /i "%name%"=="session-start" if defined CLAUDE_PLUGIN_DATA mkdir "%CLAUDE_PLUGIN_DATA%" 2>nul
-  if not defined said if /i "%name%"=="session-start" if defined CLAUDE_PLUGIN_DATA echo said>"%CLAUDE_PLUGIN_DATA%\no-runtime-said"
+  if not defined said if /i "%name%"=="hook" if /i "%~2"=="session-start" echo {"systemMessage":"HarnessIM plugin: neither bun nor node is on PATH, so its hooks and wake monitor cannot run. Install Node.js or Bun, then restart Claude Code."}
+  if not defined said if /i "%name%"=="hook" if /i "%~2"=="session-start" if defined CLAUDE_PLUGIN_DATA mkdir "%CLAUDE_PLUGIN_DATA%" 2>nul
+  if not defined said if /i "%name%"=="hook" if /i "%~2"=="session-start" if defined CLAUDE_PLUGIN_DATA echo said>"%CLAUDE_PLUGIN_DATA%\no-runtime-said"
   exit /b 0
 )
-"%runtime%" "%root%\node\%name%.mjs" %2 %3 %4 %5 %6 %7 %8 %9
+"%runtime%" "%root%\node\harnessim.mjs" %name% %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %errorlevel%
