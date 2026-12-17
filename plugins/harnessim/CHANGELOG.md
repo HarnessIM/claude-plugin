@@ -4,6 +4,14 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.20.3
+
+- A tool answer whose content refers back to itself is read as no text: it hung the plugin before.
+
+## 0.20.2
+
+- A session whose identity was lost, or whose agent name a newer session took, says so again at its next start, instead of the line that asks it to call `set_identity`.
+
 ## 0.20.1
 
 - A `SessionEnd` hook runs `harnessim.mjs hook waiting clear`, so a session that ends with a permission wait open ends the wait, as `Stop` and `SubagentStop` do.

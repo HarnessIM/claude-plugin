@@ -596,18 +596,20 @@ function describeIdentity(identity) {
   const label = identity.name ? `@${identity.name}` : identity.id ?? "?";
   return identity.name && identity.id ? `${label} (${identity.id})` : label;
 }
-function toolText(response) {
+function toolText(response, depth = 0) {
   if (typeof response === "string")
     return response;
+  if (depth >= TOOL_TEXT_DEPTH)
+    return "";
   if (Array.isArray(response))
-    return response.map(toolText).join(`
+    return response.map((item) => toolText(item, depth + 1)).join(`
 `);
   if (response && typeof response === "object") {
     const r = response;
     if (typeof r.text === "string")
       return r.text;
     if (r.content !== undefined)
-      return toolText(r.content);
+      return toolText(r.content, depth + 1);
   }
   return "";
 }
@@ -622,7 +624,7 @@ function identityFromSetIdentity(toolInput, toolResponse) {
   const name = asked && !asked.startsWith("id_") && shown.startsWith(asked) ? asked : shown;
   return { id: match[2] ?? "", name };
 }
-var PROJECT_FILE, ID_PATTERN;
+var PROJECT_FILE, ID_PATTERN, TOOL_TEXT_DEPTH = 8;
 var init_identity = __esm(() => {
   init_store();
   PROJECT_FILE = join3(".claude", "harnessim.json");
@@ -646,6 +648,9 @@ function takenOverNotice(identity) {
   const arg = rebindArgument(identity);
   const rule = "this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask.";
   return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
+}
+function lostNoticeOf(state) {
+  return state.identityLost?.via === "taken_over" ? takenOverNotice(state.identity) : identityLostNotice(state.identity);
 }
 function claimIdentityLost(dataDir, sessionId, via, options = {}) {
   const now = options.now ?? new Date;
@@ -1455,6 +1460,9 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
   const recovered = recoverBinding(deps.dataDir, sessionId);
   if (recovered.kind === "lost")
     return output("SessionStart", withLine(recovered.text, twice));
+  const own = loadState(deps.dataDir, sessionId);
+  if (own.identityLost !== undefined)
+    return output("SessionStart", withLine(lostNoticeOf(own), twice));
   const hint = resolveIdentity(undefined, findProjectFile(deps.cwd)?.file, loadDepsConfig(deps));
   return output("SessionStart", withLine(hint ? `${NOT_WATCHING} This project's identity is ${describeIdentity(hint)}.` : NOT_WATCHING, twice));
 }
