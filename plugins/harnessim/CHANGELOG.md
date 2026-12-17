@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.20.4
+
+- The plugin no longer ships the shell launchers (`scripts/run`, `run.sh`, `run.cmd`): its MCP headers helper runs `node` on the bundle directly, as its hooks do, and answers `{}` when node cannot start. The forwarder stubs are gone. No change to what the plugin does.
+
 ## 0.20.3
 
 - A tool answer whose content refers back to itself is read as no text: it hung the plugin before.
