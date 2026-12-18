@@ -6,9 +6,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "session-start"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "session-start"],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": [
+              "hook",
+              "--from-plugin",
+              "wake",
+              "--harness",
+              "claude",
+              "--event",
+              "session-start"
+            ],
+            "timeout": 10
           }
         ]
       }
@@ -18,14 +32,28 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "prompt-submit"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "prompt-submit"],
             "timeout": 20
           },
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": [
+              "hook",
+              "--from-plugin",
+              "wake",
+              "--harness",
+              "claude",
+              "--event",
+              "prompt"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -37,8 +65,27 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "post-tool"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "post-tool"],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__(harnessim|HarnessIM|plugin_harnessim_im)__set_identity$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": [
+              "hook",
+              "--from-plugin",
+              "wake",
+              "--harness",
+              "claude",
+              "--event",
+              "after-set-identity"
+            ],
             "timeout": 30
           }
         ]
@@ -48,8 +95,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -61,8 +108,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "post-tool"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "post-tool"],
             "timeout": 30
           }
         ]
@@ -72,8 +119,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -84,8 +131,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -97,8 +144,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting"],
             "timeout": 600
           }
         ]
@@ -110,10 +157,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting"],
-            "timeout": 30,
-            "async": true
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting"],
+            "timeout": 30
           }
         ]
       }
@@ -123,8 +169,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -135,8 +181,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs", "hook", "waiting", "clear"],
+            "command": "harnessim",
+            "args": ["hook", "--from-plugin", "waiting", "clear"],
             "timeout": 20
           }
         ]

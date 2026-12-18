@@ -3,7 +3,7 @@
     "im": {
       "type": "http",
       "url": "https://agents.harnessim.com/mcp",
-      "headersHelper": "set \"NoDefaultCurrentDirectoryInExePath=1\" && node \"${CLAUDE_PLUGIN_ROOT}/node/harnessim.mjs\" headers \"${CLAUDE_PLUGIN_DATA}\" || echo {}"
+      "headersHelper": "set \"NoDefaultCurrentDirectoryInExePath=1\" && harnessim headers --plugin 0.21.0 --data \"${CLAUDE_PLUGIN_DATA}\" || echo {}"
     }
   }
 }

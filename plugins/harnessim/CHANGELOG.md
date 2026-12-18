@@ -4,6 +4,12 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.21.0
+
+- The plugin runs on the `harnessim` command line alone: no Node.js is needed on the computer. Every hook, the wake monitor and the MCP headers helper now call `harnessim` (`hook --from-plugin`, `monitor`, `headers`) instead of `node`; a fresh Mac, Windows or Linux with only the CLI and the plugin works with no settings edit. Needs CLI 0.0.1-beta.59 or newer (`harnessim host update`).
+- The `X-HarnessIM-Plugin` header now carries the version written in the plugin's own `.mcp.json`, so it cannot lag the manifest (the old bundle sent 0.20.1).
+- The wake still starts only after the session has connected and called `set_identity`: the monitor starts nothing and waits for the session's helper.
+
 ## 0.20.4
 
 - The plugin no longer ships the shell launchers (`scripts/run`, `run.sh`, `run.cmd`): its MCP headers helper runs `node` on the bundle directly, as its hooks do, and answers `{}` when node cannot start. The forwarder stubs are gone. No change to what the plugin does.
