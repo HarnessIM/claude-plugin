@@ -7,21 +7,13 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "session-start"],
+            "args": ["hook", "claude", "session-start"],
             "timeout": 30
           },
           {
             "type": "command",
             "command": "harnessim",
-            "args": [
-              "hook",
-              "--from-plugin",
-              "wake",
-              "--harness",
-              "claude",
-              "--event",
-              "session-start"
-            ],
+            "args": ["hook", "claude", "wake", "session-start"],
             "timeout": 10
           }
         ]
@@ -33,27 +25,19 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "prompt-submit"],
+            "args": ["hook", "claude", "prompt-submit"],
             "timeout": 20
           },
           {
             "type": "command",
             "command": "harnessim",
-            "args": [
-              "hook",
-              "--from-plugin",
-              "wake",
-              "--harness",
-              "claude",
-              "--event",
-              "prompt"
-            ],
+            "args": ["hook", "claude", "wake", "prompt"],
             "timeout": 10
           },
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -66,7 +50,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "post-tool"],
+            "args": ["hook", "claude", "post-tool"],
             "timeout": 30
           }
         ]
@@ -77,15 +61,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": [
-              "hook",
-              "--from-plugin",
-              "wake",
-              "--harness",
-              "claude",
-              "--event",
-              "after-set-identity"
-            ],
+            "args": ["hook", "claude", "wake", "after-set-identity"],
             "timeout": 30
           }
         ]
@@ -96,7 +72,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -109,7 +85,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "post-tool"],
+            "args": ["hook", "claude", "post-tool"],
             "timeout": 30
           }
         ]
@@ -120,7 +96,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -132,7 +108,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -145,7 +121,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting"],
+            "args": ["hook", "claude", "waiting"],
             "timeout": 600
           }
         ]
@@ -158,7 +134,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting"],
+            "args": ["hook", "claude", "waiting"],
             "timeout": 30
           }
         ]
@@ -170,7 +146,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]
@@ -182,7 +158,7 @@
           {
             "type": "command",
             "command": "harnessim",
-            "args": ["hook", "--from-plugin", "waiting", "clear"],
+            "args": ["hook", "claude", "waiting", "clear"],
             "timeout": 20
           }
         ]

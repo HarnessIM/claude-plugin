@@ -4,6 +4,10 @@ Every change to the plugin raises its `version` (in
 `.claude-plugin/plugin.json`) and adds an entry here, newest first. Claude
 Code only updates an installed plugin when that version changes.
 
+## 0.22.0
+
+- Hooks call the HarnessIM CLI's new commands, `harnessim hook claude <event>` and `harnessim hook claude wake <event>`; wake lines say `call check_notifications`. Needs CLI 0.0.1-beta.63 or newer.
+
 ## 0.21.0
 
 - The plugin runs on the `harnessim` command line alone: no Node.js is needed on the computer. Every hook, the wake monitor and the MCP headers helper now call `harnessim` (`hook --from-plugin`, `monitor`, `headers`) instead of `node`; a fresh Mac, Windows or Linux with only the CLI and the plugin works with no settings edit. Needs CLI 0.0.1-beta.59 or newer (`harnessim host update`).
