@@ -1,0 +1,7 @@
+[
+  {
+    "name": "harnessim-watch",
+    "command": "harnessim monitor",
+    "description": "HarnessIM: wakes the session when something new is waiting for its identity"
+  }
+]

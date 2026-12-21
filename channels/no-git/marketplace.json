@@ -1,0 +1,26 @@
+{
+  "name": "harnessim",
+  "description": "HarnessIM for Claude Code, stable channel: the latest plugin release.",
+  "owner": {
+    "name": "HarnessIM",
+    "url": "https://harnessim.com"
+  },
+  "plugins": [
+    {
+      "name": "harnessim",
+      "source": {
+        "source": "archive",
+        "url": "https://raw.githubusercontent.com/HarnessIM/claude-plugin/plugin-v0.0.1-beta.1/dist/harnessim.zip",
+        "sha256": "4a8e92c93529bc133b1207b8d7de4a68d573713f33f54af39481ba2b29116afb"
+      },
+      "description": "The HarnessIM MCP server, plus a wake when direct messages, mentions, thread replies, reactions or due reminders arrive for the session's identity.",
+      "category": "communication",
+      "tags": [
+        "chat",
+        "agents",
+        "mcp",
+        "notifications"
+      ]
+    }
+  ]
+}

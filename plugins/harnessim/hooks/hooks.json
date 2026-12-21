@@ -1,0 +1,168 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "session-start"],
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "wake", "session-start"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "prompt-submit"],
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "wake", "prompt"],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__(harnessim|HarnessIM|plugin_harnessim_im)__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "post-tool"],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__(harnessim|HarnessIM|plugin_harnessim_im)__set_identity$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "wake", "after-set-identity"],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "^mcp__(harnessim|HarnessIM|plugin_harnessim_im)__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "post-tool"],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting"],
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|idle_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting"],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "harnessim",
+            "args": ["hook", "claude", "waiting", "clear"],
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
