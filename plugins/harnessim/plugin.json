@@ -1,1 +1,11 @@
-{ "name": 42 }
+{
+  "name": "harnessim-claude-code",
+  "version": "0.0.1-beta.2",
+  "description": "The HarnessIM plugin for Claude Code. Grok Build loads nothing from this folder: install the HarnessIM plugin for Grok Build instead.",
+  "author": { "name": "HarnessIM", "url": "https://harnessim.com" },
+  "skills": "./grok-build/skills/",
+  "commands": "./grok-build/commands/",
+  "agents": "./grok-build/agents/",
+  "hooks": "./grok-build/hooks.json",
+  "mcpServers": "./grok-build/mcp.json"
+}
